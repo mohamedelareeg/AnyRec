@@ -1,7 +1,13 @@
 # AnyRec AI platform — PROGRESS
 
-**Current phase:** Milestone 1 (foundations) - **complete**. Next: Milestone 2 (thin end-to-end slice). Milestone 0 complete.
+**Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
+
+## Milestone 2 results (26 Nov 2026)
+Built: provider capability traits (`ai/capabilities.rs`), Windows SAPI text-to-speech (`tts_sapi.rs`), FFmpeg assembly + QA (`assemble.rs`), durable `thin_slice` workflow (`film.rs`: plan -> approval gate -> visuals -> narration -> music -> assemble -> qa).
+Verified (48 Rust tests pass): real English speech from installed Windows voices; 3-shot film assembly with burned subtitles, narration, ducked music, two-pass loudness (-14 +/- 1.5 LUFS), AI-disclosure metadata, .srt/.vtt/provenance sidecars; QA detects black/frozen/silent/wrong-loudness defects; end-to-end workflow with test doubles for LLM+image (tests only) and real TTS + real FFmpeg; editing one shot regenerates only that shot.
+**Not done / not verifiable here:** no image, video or music provider exists -> those steps fail with `CapabilityUnavailable` (no placeholder media in the product path); no Arabic voice installed; real LLM call untested (no API key); no UI to start a film yet.
+Test-infra fix: the emergency-stop flag is per-thread in test builds (parallel tests used to halt each other).
 
 ## Milestone 1 results (26 Nov 2026)
 Code: `src-tauri/src/ai/` (db, assets, workflow, perm, ledger, tools, provider, secrets, mod) + `src-tauri/src/ai_tools.rs` (built-in tools + Tauri commands) + Settings > "AI control (preview)".

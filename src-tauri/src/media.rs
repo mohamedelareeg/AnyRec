@@ -85,6 +85,17 @@ pub fn unique_path(stem: &str, ext: &str) -> PathBuf {
     p
 }
 
+pub fn unique_path_in(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    let mut p = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    p
+}
+
 pub fn rename(id: &str, name: &str) -> Result<String, String> {
     let from = safe_id(id)?;
     let ext = from.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_string();

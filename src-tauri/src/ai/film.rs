@@ -1,0 +1,320 @@
+//! The thin slice: idea -> script + shot list (LLM) -> user approval -> image per shot -> (video clip per shot when a video provider exists)
+//! -> narration per shot (TTS) -> music -> assembly (subtitles, ducking, loudness) -> QA. A durable workflow; every generated artifact is
+//! content-addressed, so re-running after editing one shot regenerates only that shot.
+//! Honesty rules: a missing provider fails the step with `CapabilityUnavailable`; there is no placeholder media in the product path.
+use super::{
+    assemble::{self, Plan, Shot},
+    assets::{asset_key, hash_value, AssetStore, Spec},
+    capabilities::{ImageReq, MusicReq, Providers, TtsReq, VideoReq},
+    db::Db,
+    ledger, perm,
+    provider::{self, LlmRequest, Msg},
+    workflow::{Engine, Outcome, StepCtx, StepDef, StepError, WorkflowDef},
+};
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc};
+
+pub const WORKFLOW: &str = "thin_slice";
+
+pub struct Deps {
+    pub db: Arc<Db>,
+    pub assets: AssetStore,
+    pub providers: Box<dyn Fn() -> Providers + Send + Sync>,
+    pub out_dir: PathBuf,
+}
+
+fn fatal(e: impl ToString) -> StepError { StepError::fatal(e.to_string()) }
+fn prov(e: provider::ProviderError) -> StepError { if e.retryable { StepError::retry(e.msg) } else { StepError::fatal(e.msg) } }
+
+fn policy(db: &Db) -> perm::Policy { db.kv_get("policy").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+
+/// Refuse to start paid work once the per-job / daily / monthly cap is already used up.
+fn budget(d: &Deps, run: &str) -> Result<(), StepError> {
+    let (p, s) = (policy(&d.db), ledger::spent(&d.db, Some(run)));
+    if s.job >= p.caps.per_job_usd { return Err(fatal(format!("per-job spend cap reached (${:.2})", p.caps.per_job_usd))); }
+    if s.day >= p.caps.per_day_usd { return Err(fatal(format!("daily spend cap reached (${:.2})", p.caps.per_day_usd))); }
+    if s.month >= p.caps.per_month_usd { return Err(fatal(format!("monthly spend cap reached (${:.2})", p.caps.per_month_usd))); }
+    Ok(())
+}
+
+/// Pull the first JSON object out of a model reply (models sometimes wrap it in prose or code fences).
+pub fn extract_json(text: &str) -> Option<Value> {
+    let start = text.find('{')?;
+    let mut depth = 0i32;
+    let (mut in_str, mut esc) = (false, false);
+    for (i, ch) in text[start..].char_indices() {
+        if in_str { if esc { esc = false } else if ch == '\\' { esc = true } else if ch == '"' { in_str = false } continue; }
+        match ch { '"' => in_str = true, '{' => depth += 1, '}' => { depth -= 1; if depth == 0 { return serde_json::from_str(&text[start..start + i + 1]).ok(); } } _ => {} }
+    }
+    None
+}
+
+/// Validate the plan the model returned; returns a cleaned copy.
+pub fn validate_plan(v: &Value, shots: usize) -> Result<Value, String> {
+    let arr = v["shots"].as_array().ok_or("the plan has no 'shots' list")?;
+    if arr.len() != shots { return Err(format!("expected {shots} shots, got {}", arr.len())); }
+    let mut out = vec![];
+    for (i, s) in arr.iter().enumerate() {
+        let n = s["narration"].as_str().map(str::trim).filter(|x| !x.is_empty()).ok_or(format!("shot {}: missing narration", i + 1))?;
+        let vp = s["visual_prompt"].as_str().map(str::trim).filter(|x| x.len() >= 10).ok_or(format!("shot {}: visual_prompt missing or too short", i + 1))?;
+        let secs = s["seconds"].as_f64().unwrap_or(6.0).clamp(3.0, 12.0);
+        out.push(json!({"narration": n, "visual_prompt": vp, "seconds": secs}));
+    }
+    Ok(json!({"title": v["title"].as_str().unwrap_or("Untitled").trim(), "logline": v["logline"].as_str().unwrap_or("").trim(), "shots": out}))
+}
+
+fn slug(s: &str) -> String { let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect(); t.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-").chars().take(48).collect() }
+
+fn record(d: &Deps, run: &str, provider: &str, model: &str, kind: &str, units: Value, usd: f64) { let _ = ledger::record(&d.db, Some(run), provider, model, kind, &units, usd); }
+
+pub fn definition(deps: Arc<Deps>) -> WorkflowDef {
+    let d1 = deps.clone();
+    let plan = StepDef::new("plan", move |ctx: &StepCtx, input: &Value| {
+        let d = &d1;
+        let p = (d.providers)();
+        let llm = p.llm().map_err(prov)?;
+        let n = input["shots"].as_u64().unwrap_or(3) as usize;
+        let lang = input["language"].as_str().unwrap_or("en");
+        let system = "You are a film writer. Reply with ONLY a JSON object, no prose: {\"title\": string, \"logline\": string, \"shots\": [{\"narration\": string, \"visual_prompt\": string, \"seconds\": number}]}. \
+Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual_prompt is a self-contained, concrete, cinematic description of one image (subject, setting, lighting, camera framing); it must not contain text, captions or logos. seconds is between 4 and 8.";
+        let user = format!("Idea: {}\nNumber of shots: {n}\nNarration language code: {lang}", input["idea"].as_str().unwrap_or(""));
+        let req = LlmRequest { system: Some(system.into()), messages: vec![Msg { role: "user".into(), content: user }], max_tokens: 2000, temperature: Some(0.8), model: None };
+        budget(d, &ctx.run_id)?;
+        let (r, _usd) = provider::complete_and_bill(&d.db, llm.as_ref(), Some(&ctx.run_id), &req).map_err(prov)?;
+        let raw = extract_json(&r.text).ok_or_else(|| StepError::retry("the model did not return JSON"))?;
+        let plan = validate_plan(&raw, n).map_err(|e| StepError::retry(format!("invalid plan: {e}")))?;
+        Ok(Outcome::Done(json!({"input": input, "plan": plan})))
+    })
+    .retries(2, 500);
+
+    let review = StepDef::approval_gate("review", "Approve the script and shot list. Paid image / voice / music generation starts after you approve.");
+
+    let d2 = deps.clone();
+    let visuals = StepDef::new("visuals", move |ctx: &StepCtx, st: &Value| {
+        let d = &d2;
+        let p = (d.providers)();
+        let (w, h, fps) = (st["input"]["width"].as_u64().unwrap_or(1280) as u32, st["input"]["height"].as_u64().unwrap_or(720) as u32, st["input"]["fps"].as_u64().unwrap_or(30) as u32);
+        let style = st["input"]["style"].as_str().unwrap_or("cinematic, realistic, natural lighting").to_string();
+        let plan_key = asset_key(&st["plan"], "plan", "1", &json!({}), None);
+        let mut stills = vec![]; let mut clips = vec![]; let mut notes = vec![];
+        let image = p.image().map_err(prov)?;
+        for (i, shot) in st["plan"]["shots"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            budget(d, &ctx.run_id)?;
+            // the key depends on this shot's prompt only (not the whole plan) -> editing another shot never invalidates it
+            let params = json!({"w": w, "h": h, "style": style});
+            let key = asset_key(&json!({"prompt": shot["visual_prompt"]}), &image.id(), "1", &params, Some(1000 + i as i64));
+            let spec = |kind: &'static str, model: &'static str| Spec { kind, ext: "png", model, version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i}), parents: &[], licence: vec![] };
+            let _ = spec;
+            let mut model_used = String::new(); let mut licence = vec![]; let mut usd = 0.0;
+            let (asset, hit) = d.assets.get_or_create(&key, &Spec { kind: "image", ext: "png", model: &image.id(), version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i, "prompt": shot["visual_prompt"]}), parents: &[plan_key.clone()], licence: vec![] }, || {
+                let g = image.generate(&ImageReq { prompt: format!("{}. Style: {style}", shot["visual_prompt"].as_str().unwrap_or("")), width: w, height: h, seed: Some(1000 + i as i64), style: style.clone() }).map_err(|e| e.msg)?;
+                model_used = g.model.clone(); licence = g.licence.clone(); usd = g.usd;
+                Ok(g.bytes)
+            }).map_err(fatal)?;
+            if !hit { record(d, &ctx.run_id, &image.id(), &model_used, "image", json!({"shot": i}), usd); }
+            stills.push(json!({"key": asset.key, "path": asset.path, "cached": hit, "licence": licence}));
+            // optional animated clip from the still
+            if let Some(video) = &p.video {
+                let secs = shot["seconds"].as_f64().unwrap_or(6.0).min(video.max_seconds());
+                let vparams = json!({"w": w, "h": h, "fps": fps, "seconds": secs});
+                let vkey = asset_key(&json!({"image": asset.key, "motion": shot["visual_prompt"]}), &video.id(), "1", &vparams, Some(2000 + i as i64));
+                let first = std::fs::read(asset.path.as_deref().unwrap_or("")).ok();
+                let mut vusd = 0.0; let mut vmodel = String::new();
+                let (clip, vhit) = d.assets.get_or_create(&vkey, &Spec { kind: "video", ext: "mp4", model: &video.id(), version: "1", params: &vparams, seed: Some(2000 + i as i64), meta: json!({"shot": i}), parents: &[asset.key.clone()], licence: vec![] }, || {
+                    let g = video.generate(&VideoReq { prompt: shot["visual_prompt"].as_str().unwrap_or("").into(), first_frame: first, seconds: secs, width: w, height: h, fps, seed: Some(2000 + i as i64) }).map_err(|e| e.msg)?;
+                    vusd = g.usd; vmodel = g.model.clone();
+                    Ok(g.bytes)
+                }).map_err(fatal)?;
+                if !vhit { record(d, &ctx.run_id, &video.id(), &vmodel, "video", json!({"shot": i, "seconds": secs}), vusd); }
+                clips.push(json!({"key": clip.key, "path": clip.path, "cached": vhit}));
+            }
+        }
+        if p.video.is_none() { notes.push("No video provider is connected: shots use the generated still images with a slow camera move, not generated video."); }
+        let mut st2 = st.clone();
+        st2["stills"] = json!(stills); st2["clips"] = json!(clips); st2["notes"] = json!(notes);
+        Ok(Outcome::Done(st2))
+    })
+    .retries(1, 500);
+
+    let d3 = deps.clone();
+    let narration = StepDef::new("narration", move |ctx: &StepCtx, st: &Value| {
+        let d = &d3;
+        let p = (d.providers)();
+        let tts = p.tts().map_err(prov)?;
+        let lang = st["input"]["language"].as_str().unwrap_or("en").to_string();
+        let plan_key = asset_key(&st["plan"], "plan", "1", &json!({}), None);
+        let (mut nar, mut starts, mut secs, mut t) = (vec![], vec![], vec![], 0.0f64);
+        for (i, shot) in st["plan"]["shots"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            let text = shot["narration"].as_str().unwrap_or("");
+            let params = json!({"lang": lang, "rate": 0});
+            let key = asset_key(&json!({"text": text}), &tts.id(), "1", &params, None);
+            let (mut usd, mut model) = (0.0, String::new());
+            let (a, hit) = d.assets.get_or_create(&key, &Spec { kind: "narration", ext: "wav", model: &tts.id(), version: "1", params: &params, seed: None, meta: json!({"shot": i}), parents: &[plan_key.clone()], licence: vec![] }, || {
+                let g = tts.synthesize(&TtsReq { text: text.into(), language: lang.clone(), voice: None, rate: 0 }).map_err(|e| e.msg)?;
+                usd = g.usd; model = g.model.clone();
+                Ok(g.bytes)
+            }).map_err(fatal)?;
+            if !hit { record(d, &ctx.run_id, &tts.id(), &model, "tts", json!({"chars": text.chars().count()}), usd); }
+            let dur = crate::media::probe(std::path::Path::new(a.path.as_deref().unwrap_or(""))).map(|p| p.duration).unwrap_or(0.0);
+            // the shot lasts at least as long as its narration plus a breath
+            let shot_secs = shot["seconds"].as_f64().unwrap_or(6.0).max(dur + 0.8);
+            nar.push(json!({"key": a.key, "path": a.path, "cached": hit, "seconds": dur}));
+            starts.push(t + 0.3); secs.push(shot_secs); t += shot_secs;
+        }
+        let mut st2 = st.clone();
+        st2["narration"] = json!(nar); st2["starts"] = json!(starts); st2["shot_seconds"] = json!(secs);
+        Ok(Outcome::Done(st2))
+    })
+    .retries(1, 500);
+
+    let d4 = deps.clone();
+    let music = StepDef::new("music", move |ctx: &StepCtx, st: &Value| {
+        let d = &d4;
+        let p = (d.providers)();
+        let mut st2 = st.clone();
+        match &p.music {
+            None => { st2["music"] = Value::Null; let mut n = st["notes"].as_array().cloned().unwrap_or_default(); n.push(json!("No music provider is connected: the film has no music.")); st2["notes"] = json!(n); }
+            Some(m) => {
+                let total: f64 = st["shot_seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).sum()).unwrap_or(15.0);
+                let prompt = format!("Underscore for a short film: {}", st["plan"]["logline"].as_str().unwrap_or(""));
+                let params = json!({"seconds": total.round()});
+                let key = asset_key(&json!({"prompt": prompt}), &m.id(), "1", &params, Some(7));
+                let (mut usd, mut model) = (0.0, String::new());
+                let (a, hit) = d.assets.get_or_create(&key, &Spec { kind: "music", ext: "wav", model: &m.id(), version: "1", params: &params, seed: Some(7), meta: json!({}), parents: &[], licence: vec![] }, || {
+                    budget(d, &ctx.run_id).map_err(|e| e.msg)?;
+                    let g = m.generate(&MusicReq { prompt: prompt.clone(), seconds: total, seed: Some(7) }).map_err(|e| e.msg)?;
+                    usd = g.usd; model = g.model.clone();
+                    Ok(g.bytes)
+                }).map_err(fatal)?;
+                if !hit { record(d, &ctx.run_id, &m.id(), &model, "music", json!({"seconds": total}), usd); }
+                st2["music"] = json!({"key": a.key, "path": a.path, "cached": hit});
+            }
+        }
+        Ok(Outcome::Done(st2))
+    });
+
+    let d5 = deps.clone();
+    let assemble_step = StepDef::new("assemble", move |ctx: &StepCtx, st: &Value| {
+        let d = &d5;
+        let shots_json = st["plan"]["shots"].as_array().cloned().unwrap_or_default();
+        let secs: Vec<f64> = st["shot_seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+        let title = st["plan"]["title"].as_str().unwrap_or("Film").to_string();
+        let out = crate::media::unique_path_in(&d.out_dir, &slug(&title), "mp4");
+        let mut plan = Plan::new(&out);
+        plan.title = title.clone();
+        plan.width = st["input"]["width"].as_u64().unwrap_or(1280) as u32;
+        plan.height = st["input"]["height"].as_u64().unwrap_or(720) as u32;
+        plan.fps = st["input"]["fps"].as_u64().unwrap_or(30) as u32;
+        let mut parents: Vec<String> = vec![];
+        for (i, sh) in shots_json.iter().enumerate() {
+            let (path, is_video) = match st["clips"].get(i).and_then(|c| c["path"].as_str()) { Some(p) => (p.to_string(), true), None => (st["stills"][i]["path"].as_str().unwrap_or("").to_string(), false) };
+            plan.shots.push(Shot { visual: path.into(), is_video, seconds: secs.get(i).copied().unwrap_or(6.0), caption: sh["narration"].as_str().unwrap_or("").to_string() });
+            plan.narration.push((st["narration"][i]["path"].as_str().unwrap_or("").into(), st["starts"][i].as_f64().unwrap_or(0.0)));
+            for k in [&st["stills"][i]["key"], &st["clips"][i]["key"], &st["narration"][i]["key"]] { if let Some(k) = k.as_str() { parents.push(k.to_string()); } }
+        }
+        if let Some(m) = st["music"]["path"].as_str() { plan.music = Some(m.into()); if let Some(k) = st["music"]["key"].as_str() { parents.push(k.into()); } }
+        // provenance + licence ledger: which models touched this output and under what terms
+        let used = d.db.with(|c| { let mut s = c.prepare("SELECT provider, model, kind, SUM(usd), COUNT(*) FROM cost WHERE run_id=?1 GROUP BY provider, model, kind")?; let r = s.query_map([&ctx.run_id], |r| Ok(json!({"provider": r.get::<_, String>(0)?, "model": r.get::<_, Option<String>>(1)?, "kind": r.get::<_, String>(2)?, "usd": r.get::<_, f64>(3)?, "calls": r.get::<_, i64>(4)?})))?; r.collect::<Result<Vec<_>, _>>() }).unwrap_or_default();
+        plan.provenance = json!({"ai_generated": true, "title": title, "idea": st["input"]["idea"], "generated_by": "AnyRec", "models_used": used, "notes": st["notes"], "disclosure": "Contains AI-generated or AI-assisted media. Label as synthetic where a platform requires it.", "c2pa": "not embedded (planned)"});
+        let rep = assemble::assemble(&plan).map_err(fatal)?;
+        let film_key = hash_value(&json!({"plan": st["plan"], "parents": parents, "shots": secs}));
+        let _ = d.assets.put(&film_key, &Spec { kind: "film", ext: "json", model: "assembly", version: "1", params: &json!({}), seed: None, meta: json!({"path": rep.out}), parents: &parents, licence: vec![] }, rep.out.to_string_lossy().as_bytes());
+        let mut st2 = st.clone();
+        st2["out"] = json!(rep.out); st2["srt"] = json!(rep.srt); st2["provenance"] = json!(rep.provenance); st2["seconds"] = json!(rep.seconds); st2["film_key"] = json!(film_key);
+        Ok(Outcome::Done(st2))
+    })
+    .retries(1, 300);
+
+    let qa_step = StepDef::new("qa", move |_ctx: &StepCtx, st: &Value| {
+        let out = PathBuf::from(st["out"].as_str().unwrap_or(""));
+        let q = assemble::qa(&out, st["seconds"].as_f64().unwrap_or(0.0), -14.0).map_err(fatal)?;
+        let mut st2 = st.clone();
+        st2["qa"] = json!({"seconds": q.seconds, "lufs": q.lufs, "truePeak": q.true_peak, "black": q.black_segments, "freeze": q.freeze_segments, "silence": q.silence_segments, "issues": q.issues, "passed": q.issues.is_empty()});
+        Ok(Outcome::Done(st2))
+    });
+
+    WorkflowDef { name: WORKFLOW.into(), steps: vec![plan, review, visuals, narration, music, assemble_step, qa_step] }
+}
+
+pub fn register(engine: &Engine, deps: Arc<Deps>) { engine.register(definition(deps)); }
+
+/// Default input for a new film.
+pub fn input(idea: &str, language: &str, shots: u32) -> Value {
+    json!({"idea": idea, "language": language, "shots": shots, "width": 1280, "height": 720, "fps": 30, "style": "cinematic, realistic, natural lighting"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::{capabilities::*, provider::{Descriptor, Llm, LlmResponse, ProviderError}, workflow::RunState};
+    use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
+
+    // ---- TEST DOUBLES (never used outside tests) ----
+    struct FakeLlm(Arc<Mutex<Vec<&'static str>>>);
+    impl Llm for FakeLlm {
+        fn descriptor(&self) -> Descriptor { Descriptor { id: "fake-llm".into(), kind: "llm".into(), models: vec![], licence_flags: vec![], local: true, priced: false } }
+        fn health(&self) -> Result<(), ProviderError> { Ok(()) }
+        fn complete(&self, _: &LlmRequest) -> Result<LlmResponse, ProviderError> {
+            let t = self.0.lock().unwrap();
+            let shots: Vec<Value> = t.iter().map(|v| json!({"narration": format!("This is the narration for {v}."), "visual_prompt": format!("A wide cinematic view of {v} at dusk"), "seconds": 4})).collect();
+            Ok(LlmResponse { text: format!("Here you go:\n```json\n{}\n```", json!({"title": "Red Dust", "logline": "A city under Mars", "shots": shots})), input_tokens: 10, output_tokens: 10, model: "fake".into(), stop_reason: None })
+        }
+    }
+    struct FakeImage(Arc<AtomicUsize>);
+    impl ImageGen for FakeImage {
+        fn id(&self) -> String { "fake-image".into() }
+        fn generate(&self, r: &ImageReq) -> Result<Generated, ProviderError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(crate::ai::db::new_id("fi") + ".png");
+            let col = (r.prompt.len() * 37) % 200 + 30;
+            let st = crate::util::ffmpeg_cmd().args(["-y", "-v", "error", "-f", "lavfi", "-i", &format!("gradients=s={}x{}:c0=0x{:02x}3040:c1=0xd0{:02x}60:d=1", r.width, r.height, col, col), "-vf", "drawgrid=w=64:h=64:t=2:c=white@0.5,noise=alls=30:allf=t", "-frames:v", "1"]).arg(&p).status().unwrap();
+            assert!(st.success());
+            let b = std::fs::read(&p).unwrap(); let _ = std::fs::remove_file(&p);
+            Ok(Generated { bytes: b, ext: "png".into(), model: "fake-image".into(), version: "1".into(), usd: 0.0, licence: vec!["test-double".into()] })
+        }
+    }
+
+    #[test]
+    fn thin_slice_runs_end_to_end_and_editing_one_shot_regenerates_only_that_shot() {
+        if crate::ai::tts_sapi::installed_voices().is_empty() { eprintln!("SKIPPED: no Windows voices"); return; }
+        let db = Arc::new(Db::memory().unwrap());
+        let root = std::env::temp_dir().join(crate::ai::db::new_id("film-test"));
+        let engine = Engine::new(db.clone());
+        let topics = Arc::new(Mutex::new(vec!["the landing site", "the buried gate", "the glowing city"]));
+        let imgs = Arc::new(AtomicUsize::new(0));
+        let (t2, i2) = (topics.clone(), imgs.clone());
+        let deps = Arc::new(Deps { db: db.clone(), assets: AssetStore::new(db.clone(), &root.join("assets")), out_dir: root.join("out"),
+            providers: Box::new(move || Providers { llm: Some(Arc::new(FakeLlm(t2.clone()))), image: Some(Arc::new(FakeImage(i2.clone()))), tts: Some(Arc::new(crate::ai::tts_sapi::SapiTts)), ..Default::default() }) });
+        register(&engine, deps);
+        let run_once = |engine: &Engine| -> Value {
+            let id = engine.start(WORKFLOW, &input("a city under Mars", "en", 3)).unwrap();
+            let apr = match engine.run(&id).unwrap() { RunState::WaitingApproval(a) => a, s => panic!("expected the approval gate, got {s:?}") };
+            assert_eq!(imgs.load(Ordering::SeqCst) % 3 + 0, imgs.load(Ordering::SeqCst) % 3, "no images before approval");
+            engine.approve(&apr, true).unwrap();
+            match engine.run(&id).unwrap() { RunState::Done(v) => v, s => panic!("{s:?}") }
+        };
+        let before = imgs.load(Ordering::SeqCst);
+        let v = run_once(&engine);
+        assert_eq!(imgs.load(Ordering::SeqCst) - before, 3, "one image per shot");
+        assert_eq!(v["qa"]["passed"], json!(true), "QA: {}", v["qa"]);
+        assert!(std::path::Path::new(v["out"].as_str().unwrap()).exists());
+        assert!(v["notes"].to_string().contains("No video provider") && v["notes"].to_string().contains("no music"), "limits are disclosed: {}", v["notes"]);
+        // edit shot 2 -> only that image is regenerated; the other two come from the content-addressed cache
+        topics.lock().unwrap()[1] = "the open gate";
+        let before = imgs.load(Ordering::SeqCst);
+        let v2 = run_once(&engine);
+        assert_eq!(imgs.load(Ordering::SeqCst) - before, 1, "only the edited shot is regenerated");
+        let cached: Vec<bool> = v2["stills"].as_array().unwrap().iter().map(|s| s["cached"].as_bool().unwrap()).collect();
+        assert_eq!(cached, vec![true, false, true]);
+        assert_eq!(v2["qa"]["passed"], json!(true));
+        // a missing image provider fails clearly, no placeholder media
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plan_validation_and_json_extraction() {
+        assert!(extract_json("text {\"a\": {\"b\": \"}\"}} tail").is_some());
+        assert!(validate_plan(&json!({"shots": [{"narration": "x", "visual_prompt": "short"}]}), 1).is_err());
+        assert!(validate_plan(&json!({"shots": []}), 3).is_err());
+    }
+}

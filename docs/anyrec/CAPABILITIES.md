@@ -56,3 +56,17 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Social: TikTok | — | Content Posting API (**private until audit**) | ToS | — | PLANNED |
 | Social: Instagram/Facebook | — | Graph API (`is_ai_generated`) | ToS | — | PLANNED |
 | Social: X/LinkedIn/Pinterest/Threads/Reddit | — | not researched | — | — | PLANNED |
+
+## Thin slice (Milestone 2)
+| Capability | Status | Evidence |
+|---|---|---|
+| Text-to-speech, English (Windows voices, offline) | IMPLEMENTED+VERIFIED | `ai::tts_sapi::tests` |
+| Text-to-speech, Arabic | STUBBED (CapabilityUnavailable: no voice installed) | explicit error test |
+| FFmpeg assembly: Ken Burns, subtitles, ducking, loudness | IMPLEMENTED+VERIFIED | `ai::assemble::tests` (placeholder inputs) |
+| Automated QA (duration, loudness, black/freeze/silence) | IMPLEMENTED+VERIFIED | `qa_flags_*` test |
+| Thin-slice workflow + incremental regeneration | IMPLEMENTED+VERIFIED with test doubles for LLM/image | `ai::film::tests` |
+| Image generation | STUBBED (no provider) | CapabilityUnavailable |
+| Video generation | STUBBED (no provider) | CapabilityUnavailable |
+| Music generation | STUBBED (no provider) | CapabilityUnavailable |
+| Planning with Claude | IMPLEMENTED-UNVERIFIED live (contract-tested only, no key) | `ai::provider::tests` |
+| C2PA signing | PLANNED | metadata flag only |

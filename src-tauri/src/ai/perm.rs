@@ -1,6 +1,7 @@
 //! Permission engine (ADR-0007): autonomy modes, per-side-effect policy, spend caps, publish allow-list, emergency stop.
 //! `decide` is a pure function so every rule is unit-tested.
 use serde::{Deserialize, Serialize};
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -46,9 +47,19 @@ impl Default for Policy {
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Spent { pub job: f64, pub day: f64, pub month: f64 }
 
+#[cfg(not(test))]
 static STOP: AtomicBool = AtomicBool::new(false);
+// In tests the flag is per-thread so parallel tests cannot halt each other.
+#[cfg(test)]
+thread_local! { static STOP_T: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+#[cfg(not(test))]
 pub fn emergency_stop(on: bool) { STOP.store(on, Ordering::SeqCst); }
+#[cfg(not(test))]
 pub fn is_stopped() -> bool { STOP.load(Ordering::SeqCst) }
+#[cfg(test)]
+pub fn emergency_stop(on: bool) { STOP_T.with(|c| c.set(on)); }
+#[cfg(test)]
+pub fn is_stopped() -> bool { STOP_T.with(|c| c.get()) }
 
 /// Decide whether a tool call may run.
 /// `est_usd` is the tool's own cost estimate; `target` is the publish target when relevant.

@@ -1,12 +1,16 @@
 #![allow(dead_code)] // foundations: parts are used by later milestones
 
 //! AnyRec AI platform foundations (Milestone 1): state, assets, durable workflows, tools, permissions, providers.
+pub mod assemble;
 pub mod assets;
+pub mod capabilities;
+pub mod film;
 pub mod db;
 pub mod ledger;
 pub mod perm;
 pub mod provider;
 pub mod secrets;
+pub mod tts_sapi;
 pub mod tools;
 pub mod workflow;
 
