@@ -1,0 +1,221 @@
+// Settings hub: searchable sections for recording defaults, audio, camera, brand, shortcuts, appearance, storage and backup.
+import { api, settings, saveSettings } from "../api.js";
+import { $, $$, toast, icon, fmtSize, esc, confirmDialog, promptDialog } from "../ui.js";
+import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfile, SOCIALS, VARIABLES, tokenMap, configIssues, BRAND_DEFAULT } from "../profiles.js";
+
+const SECTIONS = [
+  ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["about", "About & developer", "info"],
+];
+const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
+const SHORTCUTS = [
+  ["Open the recorder (stop when recording)", "Alt + R"], ["Stop recording / take screenshot", "Alt + S"], ["Pause / resume", "Alt + Q"], ["Spotlight on the cursor", "Alt + F"], ["Zoom at the cursor", "Alt + Z"],
+  ["Add a marker", "Alt + M"], ["Add a numbered note / step", "Alt + N"], ["Switch scene 1 – 4", "Alt + 1 … 4"], ["Next / previous agenda item", "Alt + → / ←"],
+];
+const ACCENTS = ["#ff5a36", "#4c8dff", "#22c55e", "#a855f7", "#f59e0b", "#ec4899", "#14b8a6", "#ef4444"];
+
+let encCache = null; // hardware-encoder probing spawns ffmpeg, so do it once per session
+export function applyAccent(c) {
+  if (!c) return;
+  const r = document.documentElement.style; r.setProperty("--acc", c); r.setProperty("--acc2", c); r.setProperty("--accs", c + "22");
+}
+
+let fxT;
+const fx_reload = () => { clearTimeout(fxT); fxT = setTimeout(() => api.emit?.("fx-reload", {}), 500); };
+export async function renderSettings(el) {
+  const items = await api.list();
+  const [stt, enc, ins, outs, disk] = await Promise.all([api.whisperStatus().catch(() => false), (encCache ??= api.detectEncoders().catch(() => [])), api.audioInputs().catch(() => []), api.audioOutputs().catch(() => []), api.diskFree().catch(() => null)]);
+  ensureProfiles(settings);
+  const camCount = await (navigator.mediaDevices?.enumerateDevices?.() ?? Promise.resolve([])).then((d) => d.filter((x) => x.kind === "videoinput").length).catch(() => undefined);
+  const env = { whisper: !!stt, freeBytes: typeof disk === "number" ? disk : undefined, micCount: Array.isArray(ins) ? ins.length : undefined, cameraCount: camCount, encoders: Array.isArray(enc) ? enc : undefined };
+  function configIssuesNow() { return configIssues(settings, env); }
+  const info = await api.appInfo().catch(() => ({}));
+  const bytes = items.reduce((a, m) => a + m.sizeBytes, 0);
+  const encs = ["cpu", ...(Array.isArray(enc) ? enc.map((x) => (typeof x === "string" ? x : x.id ?? x.name)).filter((x) => x && x !== "cpu") : [])];
+  const encName = { cpu: "CPU (x264) — most compatible", nvenc: "NVIDIA NVENC", qsv: "Intel Quick Sync", amf: "AMD AMF" };
+  let sec = sessionStorage.getItem("setsec") || "check", query = "";
+  const cam = () => (settings.camera ??= {});
+  const dispName = (d) => (typeof d === "string" ? d : d.name ?? d.id);
+  const devId = (d) => (typeof d === "string" ? d : d.id ?? d.name);
+
+  // ---- row builders: every row declares its setting so the same code reads and writes it
+  const row = (label, hint, ctl, keys = "") => `<div class="srow" data-k="${esc((label + " " + hint + " " + keys).toLowerCase())}"><div class="sl"><b>${label}</b>${hint ? `<small>${hint}</small>` : ""}</div><div class="sc">${ctl}</div></div>`;
+  const tog = (id, on) => `<button class="sw ${on ? "on" : ""}" data-t="${id}"></button>`;
+  const sel = (id, opts, v) => `<select data-s="${id}">${opts.map(([val, l]) => `<option value="${esc(val)}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  const rng = (id, min, max, step, v, unit = "") => `<input type="range" data-r="${id}" min="${min}" max="${max}" step="${step}" value="${v}"><span class="rv" data-rv="${id}">${v}${unit}</span>`;
+  const txt = (id, v, ph = "") => `<input class="in" data-x="${id}" value="${esc(v ?? "")}" placeholder="${esc(ph)}" style="width:260px">`;
+  const get = (id) => (id.startsWith("camera.") ? cam()[id.slice(7)] : id.startsWith("brand.social.") ? (settings.brand?.socials ?? {})[id.slice(13)] : id.startsWith("brand.") ? (settings.brand ?? {})[id.slice(6)] : settings[id]);
+  const put = (id, v) => {
+    if (id.startsWith("camera.")) { cam()[id.slice(7)] = v; saveSettings("camera"); }
+    else if (id.startsWith("brand.social.")) { ensureProfiles(settings); (settings.brand.socials ??= {})[id.slice(13)] = v; ensureProfiles(settings); saveSettings("brand"); }
+    else if (id.startsWith("brand.")) { ensureProfiles(settings); settings.brand[id.slice(6)] = v; ensureProfiles(settings); saveSettings("brand"); }
+    else { settings[id] = v; saveSettings(id); }
+  };
+
+  const panels = {
+    rec: () => `<h2>Recording</h2><p class="sd">Defaults used every time the recorder opens. You can still override them per recording in the dock.</p>
+      <div class="sg">Quality</div>
+      ${row("Quality preset", "Controls file size versus sharpness", sel("quality", QUALITIES, settings.quality))}
+      ${row("Frame rate", "60 fps is smoother for games and animations", sel("fps", [[24, "24 fps"], [30, "30 fps"], [60, "60 fps"]], settings.fps))}
+      ${row("Output height", "Recorded video is scaled down to this height", sel("scaleH", [[0, "Original"], [2160, "2160p (4K)"], [1440, "1440p"], [1080, "1080p"], [720, "720p"], [480, "480p"]], settings.scaleH))}
+      ${row("Video encoder", encs.length > 1 ? "Hardware encoders found on this PC" : "No hardware encoder detected", sel("encoder", [["auto", "Automatic — best available (recommended)"], ...encs.map((e) => [e, encName[e] ?? e])], settings.encoder ?? "auto"))}
+      ${row("Bitrate override", "0 = automatic from the quality preset", rng("bitrateKbps", 0, 40000, 500, settings.bitrateKbps ?? 0, " kbps"))}
+      ${row("Keyframe interval", "0 = automatic. Lower values seek faster", rng("gopSec", 0, 10, 1, settings.gopSec ?? 0, " s"))}
+      <div class="sg">Behaviour</div>
+      ${row("Countdown", "Seconds before recording starts", sel("countdown", [[0, "Off"], [3, "3 seconds"], [5, "5 seconds"], [10, "10 seconds"]], settings.countdown))}
+      ${row("Stop automatically after", "Safety limit for long sessions", sel("autoStopMin", [[0, "Never"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"]], settings.autoStopMin))}
+      ${row("When recording stops", "", sel("afterStop", [["edit", "Open in the editor"], ["studio", "Open in Studio"], ["library", "Go to the library"], ["none", "Do nothing"]], settings.afterStop))}
+      ${row("Low disk space warning", "Warn before the disk fills up", tog("diskWarn", settings.diskWarn))}
+      ${row("File name template", "Tokens: {date} {time} {preset}", txt("nameTemplate", settings.nameTemplate))}
+      <div class="sg">Cursor</div>
+      ${row("Draw the mouse pointer into the video", "Off by default. Adds a highlighted pointer; costs a little CPU", tog("cursor", settings.cursor))}${row("Click ripple", "Off by default. Animated ring on every click (needs the pointer)", tog("ripple", settings.ripple))}
+      ${row("Cursor size", "", rng("cursorSize", 50, 300, 10, settings.cursorSize ?? 100, "%"))}
+      ${row("Highlight colour", "", `<input type="color" data-c="cursorColor" value="${settings.cursorColor ?? "#ffd600"}">`)}`,
+    audio: () => `<h2>Audio</h2><p class="sd">Microphone, system sound and clean-up.</p>
+      <div class="sg">Sources</div>
+      ${row("Record the microphone", "", tog("mic", settings.mic))}
+      ${row("Microphone device", "", sel("micDevice", [["", "System default"], ...ins.map((d) => [devId(d), dispName(d)])], settings.micDevice ?? ""))}
+      ${row("Microphone volume", "", rng("micGain", 0, 300, 5, settings.micGain ?? 100, "%"))}
+      ${row("Record system sound", "Everything you hear from the PC", tog("system", settings.system))}
+      ${row("System sound device", "", sel("sysDevice", [["", "Default output"], ...outs.map((d) => [devId(d), dispName(d)])], settings.sysDevice ?? ""))}
+      ${row("System volume", "", rng("sysGain", 0, 300, 5, settings.sysGain ?? 100, "%"))}
+      <div class="sg">Clean-up</div>
+      ${row("Noise suppression", "Removes steady background noise from the mic", tog("noise", settings.noise))}
+      ${row("Limiter", "Stops loud peaks from clipping", tog("limiter", settings.limiter))}
+      ${row("Microphone delay", "Fix lip-sync: shift the mic later", rng("micDelay", 0, 1000, 10, settings.micDelay ?? 0, " ms"))}
+      ${row("System sound delay", "", rng("sysDelay", 0, 1000, 10, settings.sysDelay ?? 0, " ms"))}`,
+    cam: () => `<h2>Camera card</h2><p class="sd">How the webcam appears on top of your screen recording.</p>
+      ${row("Record the camera", "Show the camera card by default", tog("cam", settings.cam))}
+      ${row("Shape", "", sel("camera.shape", [["circle", "Circle"], ["rounded", "Rounded square"], ["square", "Square"], ["wide", "Wide 16:9"]], cam().shape))}
+      ${row("Size", "", rng("camera.size", 120, 720, 10, cam().size ?? 260, " px"))}
+      ${row("Corner", "", sel("camera.corner", [["tl", "Top left"], ["tr", "Top right"], ["bl", "Bottom left"], ["br", "Bottom right"]], cam().corner))}
+      ${row("Margin", "", rng("camera.margin", 0, 120, 2, cam().margin ?? 28, " px"))}
+      ${row("Border width", "", rng("camera.borderWidth", 0, 16, 1, cam().borderWidth ?? 5, " px"))}
+      ${row("Border colour", "", `<input type="color" data-c="camera.borderColor" value="${cam().borderColor ?? "#ffffff"}">`)}
+      ${row("Shadow", "", tog("camera.shadow", cam().shadow))}${row("Mirror", "Flip like a mirror", tog("camera.mirror", cam().mirror))}
+      ${row("Resolution", "", sel("camera.res", [[480, "480p"], [720, "720p"], [1080, "1080p"]], cam().res ?? 720))}`,
+    check: () => {
+      const iss = configIssuesNow();
+      const rows = iss.map((i) => `<div class="issue ${i.level}"><i>${i.level === "todo" ? "!" : "·"}</i><div><b>${esc(i.title)}</b><small>${esc(i.hint)}</small></div>${i.go ? `<button class="btn sm" data-goto="${i.go}">Fix</button>` : ""}</div>`).join("");
+      return `<h2>Setup check</h2><p class="sd">Everything AnyRec noticed that is missing or worth setting up. Nothing here blocks recording.</p>
+        ${iss.length ? rows : `<div class="allgood">${icon("check", 22)}<div><b>All good</b><small>Your profile, devices, captions and storage are all set.</small></div></div>`}
+        <div class="sg">Guides</div>
+        ${row("Setup wizard", "Profile, devices, recording style and defaults in a minute", '<button class="btn sm" id="runwiz">Run wizard</button>')}
+        ${row("Guided tour", "Step-by-step walkthrough of every area, with skip", '<button class="btn sm" id="runtour">Take the tour</button>')}
+        <div class="sg">Installed components</div>
+        ${row("FFmpeg video engine", "Recording, export and Studio rendering", '<span class="pill ok">Ready</span>')}
+        ${row("Offline captions (whisper.cpp)", "Speech to text on this PC", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Missing"}</span>`)}
+        ${row("Hardware encoder", encs.length > 1 ? encs.filter((e) => e !== "cpu").map((e) => encName[e] ?? e).join(", ") : "None found — CPU encoding is used", `<span class="pill ${encs.length > 1 ? "ok" : ""}">${encs.length > 1 ? "Available" : "CPU only"}</span>`)}
+        ${row("Microphones", `${ins.length} found`, `<span class="pill ${ins.length ? "ok" : ""}">${ins.length ? "OK" : "None"}</span>`)}
+        ${row("Cameras", camCount === undefined ? "Could not check" : `${camCount} found`, `<span class="pill ${camCount ? "ok" : ""}">${camCount ? "OK" : "None"}</span>`)}`;
+    },
+    profiles: () => {
+      const P = activeProfile(settings), B = P.brand, tk = tokenMap(P);
+      const cards = settings.profiles.map((p) => `<div class="pfcard ${p.id === P.id ? "on" : ""}" data-pid="${p.id}"><div class="pav">${p.brand.logo ? `<img src="${api.srcPath ? api.srcPath(p.brand.logo) : ""}" alt="">` : esc(p.emoji || "🎬")}</div><div class="pin"><b>${esc(p.name)}</b><small>${esc(p.brand.name || "No channel name yet")}</small></div>${p.id === P.id ? '<span class="pill ok">Active</span>' : `<button class="btn sm" data-puse="${p.id}">Use</button>`}</div>`).join("");
+      return `<h2>Profiles &amp; brand</h2><p class="sd">A profile is your identity and your whole setup in one place: channel, logo, colours, social handles, recorder settings, overlays and saved designs. Switch profiles for each channel, client or course.</p>
+        <div class="pgrid">${cards}<button class="pfcard add" id="pnew">${icon("plus", 18)}<b>New profile</b></button></div>
+        <div class="row gap" style="margin:10px 0 4px;flex-wrap:wrap"><button class="btn sm" id="prename">${icon("edit", 14)} Rename</button><button class="btn sm" id="pdup">${icon("copy", 14)} Duplicate</button><button class="btn sm" id="psave">${icon("download", 14)} Save current setup into “${esc(P.name)}”</button><button class="btn sm" id="pload">Load this profile's setup</button><button class="btn sm" id="pexp">Export</button><button class="btn sm" id="pimp">Import</button>${settings.profiles.length > 1 ? '<button class="btn sm danger" id="pdel">Delete</button>' : ""}</div>
+        <div class="mut" style="font-size:12px">Switching profiles saves your current setup into the profile you leave, so nothing is lost. “${esc(P.name)}” stores ${P.rec ? "a recorder setup" : "no recorder setup yet"} and ${(P.overlays ?? []).length} overlay(s).</div>
+        <div class="sg">Identity</div>
+        ${row("Channel / brand name", "Used as {channel}", txt("brand.name", B.name, "My channel"))}
+        ${row("Your name", "Used as {name} in lower thirds", txt("brand.person", B.person, "Your name"))}
+        ${row("Main handle", "Used as {handle} when a platform has none", txt("brand.handle", B.handle, "@yourname"))}
+        ${row("Tagline", "Used as {tagline}", txt("brand.tagline", B.tagline, "Short line under your name"))}
+        ${row("Website", "{website}", txt("brand.website", B.website, "example.com"))}
+        ${row("Email", "{email}", txt("brand.email", B.email, "you@example.com"))}
+        <div class="sg">Look</div>
+        ${row("Logo", B.logo ? "Used by logo overlays and Studio watermarks" : "No logo yet", `<button class="btn sm" id="pickLogo">${icon("image", 14)} Choose logo…</button>${B.logo ? '<button class="btn sm ghost" id="noLogo">Remove</button>' : ""}`)}
+        ${row("Brand colour", "Accent for overlays and Studio titles", `<input type="color" data-c="brand.color" value="${B.color}">`)}
+        ${row("Second colour", "Gradients and highlights", `<input type="color" data-c="brand.color2" value="${B.color2}">`)}
+        ${row("Brand font", "Overlay default font", sel("brand.font", ["Segoe UI", "Arial", "Georgia", "Verdana", "Trebuchet MS", "Consolas", "Impact", "Calibri", "Tahoma"].map((f) => [f, f]), B.font))}
+        <div class="sg">Social handles <small class="mut" style="text-transform:none;letter-spacing:0">each is a variable, for example {youtube}</small></div>
+        ${SOCIALS.map(([k, n]) => row(n, `{${k}}`, txt("brand.social." + k, B.socials?.[k], "@handle"))).join("")}
+        <div class="sg">Variables you can use in any overlay text</div>
+        <div class="vtable">${VARIABLES.map(([k, n]) => `<div><code>{${k}}</code><span>${esc(n)}</span><em>${esc(tk[k] || "—")}</em></div>`).join("")}</div>`;
+    },
+    keys: () => `<h2>Keyboard shortcuts</h2><p class="sd">Global shortcuts work from any app while AnyRec is running. Rebinding is on the roadmap; these are the current keys.</p>
+      ${SHORTCUTS.map(([a, b]) => row(a, "", `<span class="k">${b}</span>`)).join("")}`,
+    look: () => `<h2>Appearance</h2><p class="sd">Make AnyRec yours.</p>
+      ${row("Language", "English / العربية — the whole app flips to right-to-left in Arabic", `<div class="seg" id="langseg">${[["en", "English"], ["ar", "العربية"]].map(([v, l]) => `<button data-lang="${v}" class="${(settings.lang ?? "en") === v ? "on" : ""}">${l}</button>`).join("")}</div>`)}
+      ${row("Accent colour", "Buttons, highlights and selections", `<div class="accs">${ACCENTS.map((c) => `<button class="acc ${(settings.accent ?? "#ff5a36") === c ? "on" : ""}" data-acc="${c}" style="background:${c}"></button>`).join("")}<input type="color" data-c="accent" value="${settings.accent ?? "#ff5a36"}"></div>`)}
+      ${row("Library view", "", sel("view", [["grid", "Grid"], ["list", "List"]], settings.view))}
+      ${row("Library sorting", "", sel("sort", [["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name"], ["size", "Largest first"]], settings.sort))}
+      ${row("Reduce motion", "Turns off UI animations", tog("reduceMotion", settings.reduceMotion))}`,
+    ai: () => `<h2>Captions &amp; plugins</h2><p class="sd">Everything runs on this PC.</p>
+      ${row("Offline speech recognition", "whisper.cpp with the English base model", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Not installed"}</span>`)}
+      ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
+    about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
+      <div class="copyr"><b>© 2026 Mohamed El Sayed. All rights reserved.</b><span>Developer: Mohamed El Sayed · <button class="btn sm ghost" data-url="https://github.com/mohamedelareeg">github.com/mohamedelareeg</button></span><span>AnyRec and its design, source code, icons and documentation are the property of Mohamed El Sayed. You may use this application for your own recordings; copying, redistribution or resale of the application or its parts requires written permission.</span></div>
+      <div class="sg">Version</div>
+      <div class="usage"><div><b>AnyRec ${esc(info.version ?? "")}</b> · ${info.installed ? "installed with the setup wizard" : "portable / development copy"}</div><small>${esc(info.dir ?? "")}</small></div>
+      <div class="sg">Open-source components</div>
+      <div class="oss"><span><b>FFmpeg</b> video encoding and export · ffmpeg.org</span><span><b>whisper.cpp</b> offline captions · MIT</span><span><b>Tauri</b> desktop shell · MIT / Apache-2.0</span><span><b>xcap, cpal, image, hound</b> capture, audio and image crates</span><span><b>Windows Graphics Capture</b> hardware-accelerated screen capture</span></div>
+      <div class="sg">Start-up</div>
+      ${row("Start with Windows", "Open AnyRec automatically when you sign in", tog("autostart", !!info.autostart))}
+      <div class="sg">Locations</div>
+      ${row("Program folder", esc(info.dir ?? ""), `<button class="btn sm" data-openpath="dir">${icon("folder", 14)} Open</button>`)}
+      ${row("Data folder", `${esc(info.dataDir ?? "")} — settings, profiles, overlays, caches, plugins`, `<button class="btn sm" data-openpath="dataDir">${icon("folder", 14)} Open</button>`)}
+      ${row("Video engine (FFmpeg)", esc(info.ffmpeg ?? ""), `<span class="pill ok">${(info.ffmpeg ?? "").toLowerCase().includes("program") || (info.dir && (info.ffmpeg ?? "").startsWith(info.dir)) ? "Bundled" : "Found"}</span>`)}
+      <div class="sg">Maintenance</div>
+      ${row("Clear caches", "Thumbnails, waveforms and previews are rebuilt when needed. Recordings and projects are not touched.", '<button class="btn sm" id="clrcache">Clear caches</button>')}
+      ${row("Export a backup", "Settings, profiles, presets and overlays to a file", `<button class="btn sm" id="expSet">${icon("download", 14)} Export…</button>`)}
+      <div class="sg">Uninstall</div>
+      ${row("Uninstall AnyRec", info.installed ? "Opens the uninstall wizard. It can also remove settings and profiles; your recordings in Videos\\AnyRec are always kept." : "Only available for the installed version. A portable copy is removed by deleting its folder.", `<button class="btn sm danger" id="uninst" ${info.installed ? "" : "disabled"}>Uninstall…</button>`)}`,
+    store: () => {
+      const free = typeof disk === "number" ? disk : 0;
+      return `<h2>Storage &amp; backup</h2><p class="sd">Recordings live in Videos\\AnyRec. Deleted items go to the Recycle Bin.</p>
+      <div class="usage"><div><b>${items.length}</b> items · <b>${fmtSize(bytes)}</b> used by AnyRec</div>${free ? `<small>${fmtSize(free)} free on this drive</small>` : ""}</div>
+      ${row("Recordings folder", "Videos\\AnyRec", `<button class="btn sm" id="folder">${icon("folder", 14)} Open folder</button>`)}
+      ${row("Export settings", "Save all settings, presets and overlays to a file", `<button class="btn sm" id="expSet">${icon("download", 14)} Export…</button>`)}
+      ${row("Reset all settings", "Back to factory defaults (recordings are not touched)", '<button class="btn sm danger" id="reset">Reset…</button>')}`;
+    },
+  };
+
+  const draw = () => {
+    const q = query.trim().toLowerCase();
+    el.innerHTML = `<div class="page-h"><div><h1>Settings</h1><p>Everything about how AnyRec records, looks and stores your work.</p></div><input class="in" id="sq" placeholder="Search settings…" value="${esc(query)}" style="width:260px"></div>
+      <div class="sx"><nav class="snav">${SECTIONS.map(([k, n, ic]) => `<button data-sec="${k}" class="${sec === k && !q ? "on" : ""}">${icon(ic, 16)}${n}</button>`).join("")}</nav>
+      <div class="sbody">${q ? SECTIONS.map(([k]) => panels[k]()).join("") : panels[sec]()}</div></div>`;
+    if (q) $$(".srow", el).forEach((r) => (r.hidden = !r.dataset.k.includes(q)));
+    if (q) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
+    wire();
+  };
+  const wire = () => {
+    $("#sq", el).oninput = (e) => { query = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#sq", el); i.focus(); i.setSelectionRange(pos, pos); };
+    $$("[data-goto]", el).forEach((b) => (b.onclick = async () => { if (b.dataset.goto === "wizard") { const { startWizard } = await import("../wizard.js"); return startWizard(() => draw()); } if (b.dataset.goto === "tour") { const { startTour } = await import("../tour.js"); return startTour({ onDone: () => draw() }); } sec = b.dataset.goto; sessionStorage.setItem("setsec", sec); query = ""; draw(); }));
+    $$("[data-puse]", el).forEach((b) => (b.onclick = () => { switchProfile(settings, b.dataset.puse); saveSettings(); toast("Profile switched — its setup and overlays are loaded", "ok"); draw(); }));
+    const on0 = (id, fn) => { const n = $(id, el); if (n) n.onclick = fn; };
+    $$("[data-lang]", el).forEach((b) => (b.onclick = () => { const v = b.dataset.lang; if ((settings.lang ?? "en") === v) return; settings.lang = v; saveSettings("lang"); setTimeout(() => { api.emit?.("lang-changed", {}); location.reload(); }, 400); }));
+    $$("[data-openpath]", el).forEach((b) => (b.onclick = () => api.openPath(info[b.dataset.openpath]).catch((e) => toast(String(e), "err"))));
+    on0("#clrcache", async () => { try { const n = await api.clearAppData(["cache"]); toast(`Freed ${fmtSize(n)}`, "ok"); } catch (e) { toast(String(e), "err"); } });
+    on0("#uninst", async () => { if (!(await confirmDialog("Uninstall AnyRec?", "The uninstall wizard will open and AnyRec will close. Your recordings are kept.", "Continue"))) return; try { await api.launchUninstaller(); } catch (e) { toast(String(e), "err"); } });
+    $$("[data-url]", el).forEach((b) => (b.onclick = () => api.openUrl(b.dataset.url).catch((e) => toast(String(e), "err"))));
+    on0("#runwiz", async () => { const { startWizard } = await import("../wizard.js"); startWizard(() => draw()); });
+    on0("#runtour", async () => { const { startTour } = await import("../tour.js"); startTour({ onDone: () => draw() }); });
+    on0("#pnew", async () => { const n = await promptDialog("New profile", "My channel", "Create"); if (!n) return; const p = newProfile(n); settings.profiles.push(p); saveIntoProfile(settings, activeProfile(settings)); switchProfile(settings, p.id, { loadSetup: false }); saveSettings(); draw(); });
+    on0("#prename", async () => { const P = activeProfile(settings); const n = await promptDialog("Rename profile", P.name, "Rename"); if (!n) return; P.name = n; saveSettings("profiles"); draw(); });
+    on0("#pdup", () => { const P = activeProfile(settings); saveIntoProfile(settings, P); const c = structuredClone(P); c.id = "pf" + Date.now().toString(36); c.name = P.name + " copy"; settings.profiles.push(c); saveSettings("profiles"); toast("Duplicated", "ok"); draw(); });
+    on0("#psave", () => { saveIntoProfile(settings); saveSettings("profiles"); toast("Current recorder setup and overlays saved into this profile", "ok"); draw(); });
+    on0("#pload", () => { const P = activeProfile(settings); if (!P.rec && !P.overlays) return toast("This profile has no saved setup yet"); if (P.rec) Object.assign(settings, structuredClone(P.rec)); if (P.overlays) settings.overlays = structuredClone(P.overlays); saveSettings(); toast("Profile setup loaded", "ok"); });
+    on0("#pdel", async () => { const P = activeProfile(settings); if (!(await confirmDialog(`Delete “${P.name}”?`, "Its brand, saved setup and overlays are removed. Recordings are not touched.", "Delete"))) return; settings.profiles = settings.profiles.filter((x) => x.id !== P.id); settings.activeProfile = ""; ensureProfiles(settings); saveSettings(); draw(); });
+    on0("#pexp", async () => { try { const f = await api.writeText(`AnyRec profile ${activeProfile(settings).name}.json`, JSON.stringify(saveIntoProfile(settings), null, 2)); toast(`Saved ${f}`, "ok"); api.reveal(f).catch(() => {}); } catch (e) { toast(String(e), "err"); } });
+    on0("#pimp", async () => { try { const f = await api.pickFile([{ name: "AnyRec profile", extensions: ["json"] }]); if (!f) return; const raw = await api.readText(typeof f === "string" ? f : f.path ?? f); const p = JSON.parse(raw); if (!p.brand) return toast("That file is not an AnyRec profile", "err"); p.id = "pf" + Date.now().toString(36); settings.profiles.push(p); saveSettings("profiles"); draw(); } catch (e) { toast(String(e), "err"); } });
+    $$("[data-sec]", el).forEach((b) => (b.onclick = () => { sec = b.dataset.sec; sessionStorage.setItem("setsec", sec); query = ""; draw(); }));
+    const num = (v) => (v !== "" && !isNaN(+v) ? +v : v);
+    $$("[data-t]", el).forEach((b) => (b.onclick = () => { const id = b.dataset.t; if (id === "autostart") { const on = !b.classList.contains("on"); api.setAutostart(on).then(() => { b.classList.toggle("on", on); info.autostart = on; }).catch((e) => toast(String(e), "err")); return; } const v = !(id === "keys.on" ? settings.keys?.on : get(id)); b.classList.toggle("on", v); if (id === "keys.on") { settings.keys = { ...(settings.keys ?? {}), on: v }; saveSettings("keys"); } else put(id, v); if (id === "reduceMotion") document.documentElement.classList.toggle("calm", v); }));
+    $$("[data-s]", el).forEach((s) => (s.onchange = () => put(s.dataset.s, s.dataset.s === "micDevice" || s.dataset.s === "sysDevice" ? s.value || null : s.dataset.s === "camera.shape" || s.dataset.s === "camera.corner" || s.dataset.s === "quality" || s.dataset.s === "encoder" || s.dataset.s === "afterStop" || s.dataset.s === "view" || s.dataset.s === "sort" ? s.value : num(s.value))));
+    $$("[data-r]", el).forEach((r) => (r.oninput = () => { const unit = r.parentElement.querySelector(".rv").textContent.replace(/^[-\d.]+/, ""); r.parentElement.querySelector(".rv").textContent = r.value + unit; put(r.dataset.r, +r.value); }));
+    $$("[data-x]", el).forEach((i) => (i.oninput = () => { put(i.dataset.x, i.value); if (i.dataset.x.startsWith("brand.")) fx_reload(); }));
+    $$("[data-c]", el).forEach((i) => (i.oninput = () => { put(i.dataset.c, i.value); if (i.dataset.c.startsWith("brand.")) fx_reload(); if (i.dataset.c === "accent") applyAccent(i.value); }));
+    $$("[data-acc]", el).forEach((b) => (b.onclick = () => { put("accent", b.dataset.acc); applyAccent(b.dataset.acc); draw(); }));
+    $$("[data-open]", el).forEach((b) => (b.onclick = () => api.openDock().catch((e) => toast(String(e), "err"))));
+    const on = (id, fn) => { const n = $(id, el); if (n) n.onclick = fn; };
+    on("#plugins", () => api.openPluginsFolder().catch((e) => toast(String(e), "err")));
+    on("#folder", () => api.openFolder().catch((e) => toast(String(e), "err")));
+    on("#noLogo", () => { put("brand.logo", ""); fx_reload(); draw(); });
+    on("#pickLogo", async () => { try { const f = await api.pickFile([{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }]); if (!f) return; put("brand.logo", await api.importAsset(typeof f === "string" ? f : f.path ?? f)); fx_reload(); draw(); } catch (e) { toast(String(e), "err"); } });
+    on("#expSet", async () => { try { const f = await api.writeText("AnyRec settings.json", JSON.stringify(settings, null, 2)); toast(`Saved ${f}`, "ok"); api.reveal(f).catch(() => {}); } catch (e) { toast(String(e), "err"); } });
+    on("#reset", async () => { if (!(await confirmDialog("Reset all settings?", "Presets, overlays, brand kit and recorder defaults go back to factory values. Your recordings are not touched.", "Reset"))) return; const keep = new Set(["favs"]); for (const k of Object.keys(settings)) if (!keep.has(k)) delete settings[k]; saveSettings(); toast("Settings reset — reopen the recorder to see the defaults", "ok"); });
+  };
+  draw();
+}

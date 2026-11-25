@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>AnyRec Overlay</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent;font:14px "Segoe UI",system-ui,sans-serif;color:#fff}
+#sel{position:absolute;display:none;border:2px solid #ff5a36;box-shadow:0 0 0 100vmax rgba(8,8,12,.55)}
+#sel.win{border:3px solid #3b9dff;background:rgba(59,157,255,.14);box-shadow:none}
+#sel.armedwin{border:3px solid #ff5a36;background:transparent;box-shadow:none}
+#sel.rec{border:2px dashed #ff3b4e;background:transparent;box-shadow:none}
+#sel u{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #ff5a36;border-radius:50%;display:none}
+#sel.armed u{display:block}
+#sel.armed{cursor:move}
+.h-nw{left:-8px;top:-8px;cursor:nwse-resize}.h-n{left:calc(50% - 7px);top:-8px;cursor:ns-resize}.h-ne{right:-8px;top:-8px;cursor:nesw-resize}.h-e{right:-8px;top:calc(50% - 7px);cursor:ew-resize}
+.h-se{right:-8px;bottom:-8px;cursor:nwse-resize}.h-s{left:calc(50% - 7px);bottom:-8px;cursor:ns-resize}.h-sw{left:-8px;bottom:-8px;cursor:nesw-resize}.h-w{left:-8px;top:calc(50% - 7px);cursor:ew-resize}
+#badge{position:absolute;display:none;background:#17171a;color:#fff;padding:5px 11px;border-radius:9px;font-weight:600;font-size:13px;pointer-events:none;white-space:nowrap;box-shadow:0 4px 16px #0006}
+#badge small{color:#aaa;font-weight:400;margin-left:8px}
+#hint{position:absolute;left:50%;top:26px;transform:translateX(-50%);background:#17171acc;padding:11px 22px;border-radius:14px;font-weight:600;display:none;backdrop-filter:blur(8px);pointer-events:none}
+#hint kbd{background:#ffffff26;border-radius:6px;padding:1px 8px;margin:0 3px;font:inherit;font-size:12px}
+#cx,#cy{position:absolute;background:#ffffff88;display:none;pointer-events:none}#cx{left:0;right:0;height:1px}#cy{top:0;bottom:0;width:1px}
+#count{position:absolute;inset:0;display:none;place-items:center;font-size:200px;font-weight:800;background:rgba(8,8,12,.5)}
+body.pickwin{cursor:pointer}body.pickreg{cursor:crosshair}body.dim{background:rgba(8,8,12,.28)}
+</style></head>
+<body><div id="cx"></div><div id="cy"></div><div id="sel"><u class="h-nw" data-h="nw"></u><u class="h-n" data-h="n"></u><u class="h-ne" data-h="ne"></u><u class="h-e" data-h="e"></u><u class="h-se" data-h="se"></u><u class="h-s" data-h="s"></u><u class="h-sw" data-h="sw"></u><u class="h-w" data-h="w"></u></div>
+<div id="badge"></div><div id="hint"></div><div id="count"></div>
+<script type="module" src="/src/overlay.js"></script></body></html>

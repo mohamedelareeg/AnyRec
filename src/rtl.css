@@ -1,0 +1,16 @@
+/* Right-to-left layout: the browser mirrors flex/grid; these rules keep media tools LTR and fix directional details. */
+html[dir=rtl] body{font-family:"Segoe UI","Tahoma","Arial",sans-serif}
+/* timelines, canvases, graphs and playback controls always run left to right */
+html[dir=rtl] .st-tl,html[dir=rtl] .st-stage,html[dir=rtl] .st-tr,html[dir=rtl] .graph,html[dir=rtl] .gsvg,html[dir=rtl] canvas,html[dir=rtl] .stagewrap,html[dir=rtl] .stage,html[dir=rtl] .mscreen,html[dir=rtl] .dpbg,html[dir=rtl] .tc-dots,html[dir=rtl] input[type=range]{direction:ltr}
+html[dir=rtl] .tour-card,html[dir=rtl] .wz-card{direction:rtl}
+/* keep numbers, timecodes, shortcuts and code readable as LTR runs */
+html[dir=rtl] .k,html[dir=rtl] kbd,html[dir=rtl] code,html[dir=rtl] #tc,html[dir=rtl] .rv,html[dir=rtl] .val{direction:ltr;unicode-bidi:isolate}
+html[dir=rtl] .rv,html[dir=rtl] .val{text-align:left}
+/* mirrored chevrons */
+html[dir=rtl] .isec summary i{transform:rotate(135deg)}html[dir=rtl] .isec[open] summary i{transform:rotate(45deg)}
+html[dir=rtl] .snav button,html[dir=rtl] .pfcard,html[dir=rtl] .wz-pc,html[dir=rtl] .gcard,html[dir=rtl] .ovcard{text-align:right}
+html[dir=rtl] .issue{border-left:1px solid var(--line);border-right:3px solid #f5a524}html[dir=rtl] .issue.todo{border-right-color:#ff5a36}
+/* user-typed overlay / caption text takes the direction of its own language */
+.ov,.ov *{unicode-bidi:plaintext}
+html[dir=rtl] .stat b{direction:ltr;unicode-bidi:isolate}
+html[dir=rtl] .ncol svg,html[dir=rtl] .ccard>svg{transform:scaleX(-1)}html[dir=rtl] .topbar{direction:rtl}

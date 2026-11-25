@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>AnyRec Camera</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+body{padding:12px}
+#card{width:100%;height:100%;overflow:hidden;position:relative;background:#222;border:5px solid #fff;border-radius:50%}
+video{width:100%;height:100%;object-fit:cover;display:block}
+#drag{position:absolute;inset:0}
+#msg{position:absolute;inset:0;display:none;place-items:center;color:#fff;font:13px sans-serif;text-align:center;padding:16px}
+</style></head>
+<body><div id="card"><video id="v" autoplay muted playsinline></video><div id="msg">No camera</div><div id="drag" data-tauri-drag-region></div></div>
+<script type="module" src="/src/cam.js"></script></body></html>
