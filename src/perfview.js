@@ -46,7 +46,7 @@ export function perfHtml(p) {
   const cols = bins(samples);
   const rows = ROWS.map((r) => {
     const cells = cols.map((g, i) => { const val = avg(g, r.f), t = r.t(val, tg); return `<i style="background:${heat(t)}" title="${esc(r.label)} · ${fmt(g[0].t)} s: ${fmt(val, r.unit.includes("ms") || r.k === "fps" ? 0 : 0)}${r.unit}"></i>`; }).join("");
-    return `<div class="hrow" title="${esc(r.tip)}"><span>${r.label}</span><div class="cells">${cells}</div><em>${fmt(avg(samples, r.f), r.k === "grab" ? 1 : 0)}${r.unit}</em></div>`;
+    return `<div class="phrow" title="${esc(r.tip)}"><span>${r.label}</span><div class="cells">${cells}</div><em>${fmt(avg(samples, r.f), r.k === "grab" ? 1 : 0)}${r.unit}</em></div>`;
   }).join("");
   const secs = Math.round(p.duration ?? samples.length);
   return `<div class="pv">
