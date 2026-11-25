@@ -1,0 +1,41 @@
+// Live check of the AI control layer through the real app (Tauri commands + Settings panel).
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const inv = window.__TAURI__.core.invoke;
+const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
+const click = (el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+const log = []; const ok = (n, v) => log.push((v ? "PASS " : "FAIL ") + n);
+const setMode = async (mode) => { const st = await inv("ai_status"); await inv("ai_set_policy", { policy: { ...st.policy, mode } }); };
+
+let st = await inv("ai_status");
+ok("core opens, 5 built-in tools", st.tools === 5);
+const startMode = st.policy.mode;
+await setMode("assistant");
+let r = await inv("ai_call", { name: "media.list", args: {} });
+ok("read tool allowed in Assistant mode", r.status === "ok");
+r = await inv("ai_call", { name: "llm.complete", args: { prompt: "hi" } });
+ok("spend tool DENIED in Assistant mode", r.status === "denied" && /read-only/.test(r.reason));
+r = await inv("ai_call", { name: "llm.complete", args: {} });
+ok("schema violation rejected", r.status === "error");
+await setMode("approval");
+r = await inv("ai_call", { name: "llm.complete", args: { prompt: "hi" } });
+ok("Approval mode asks first", r.status === "needs_approval" && !!r.approvalId);
+await inv("ai_approve", { id: r.approvalId, ok: true });
+const r2 = await inv("ai_call", { name: "llm.complete", args: { prompt: "hi" }, approvalId: r.approvalId });
+ok("after approval the call runs (and fails cleanly without an API key)", r2.status === "error" && /API key/.test(r2.error) || r2.status === "ok");
+await inv("ai_estop", { on: true });
+r = await inv("ai_call", { name: "llm.complete", args: { prompt: "hi" } });
+ok("emergency stop denies", r.status === "denied" && /emergency/.test(r.reason));
+r = await inv("ai_call", { name: "app.info", args: {} });
+ok("reads still work during emergency stop", r.status === "ok");
+await inv("ai_estop", { on: false });
+await setMode(startMode);
+const audit = await inv("ai_audit", { limit: 20 });
+ok("audit recorded allow / deny / ask / error", ["allow", "deny", "ask"].every((d) => audit.some((a) => a.decision === d)));
+// UI
+location.hash = "#/settings"; for (let i = 0; i < 40 && !q("[data-sec]"); i++) await sleep(300);
+sessionStorage.setItem("setsec", "aicore"); click(q('[data-sec="aicore"]')); await sleep(1200);
+ok("AI panel renders", !!q("#aicore .modes") && qa(".aitools > div").length === 5);
+click(qa("[data-mode]").find((b) => b.dataset.mode === "supervised")); await sleep(800);
+ok("mode button switches the policy", (await inv("ai_status")).policy.mode === "supervised");
+await setMode(startMode);
+return log;

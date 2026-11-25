@@ -1,7 +1,18 @@
 # AnyRec AI platform — PROGRESS
 
-**Current phase:** Milestone 0 (stabilise) **complete**. Phases 0-3 proposals approved by the user on 26 Nov 2026. Next: Milestone 1 (foundations).
+**Current phase:** Milestone 1 (foundations) - **complete**. Next: Milestone 2 (thin end-to-end slice). Milestone 0 complete.
 **Last updated:** 26 Nov 2026.
+
+## Milestone 1 results (26 Nov 2026)
+Code: `src-tauri/src/ai/` (db, assets, workflow, perm, ledger, tools, provider, secrets, mod) + `src-tauri/src/ai_tools.rs` (built-in tools + Tauri commands) + Settings > "AI control (preview)".
+| Exit criterion | Result | Evidence |
+|---|---|---|
+| Kill the process mid-run -> run resumes | PASS | `ai::workflow::tests::survives_a_hard_crash_and_resumes`: a child process `abort()`s inside step 2; a new process opens the same SQLite file, finds the run via `unfinished()`, resumes; step 1 ran once, step 2 twice (at-least-once for the interrupted step), step 3 once |
+| Permission engine denies a spend tool in Assistant mode | PASS | `ai::tools::tests::assistant_mode_denies_a_spend_tool_and_never_runs_it` |
+| 40 Rust tests, 0 failures (2 ignored: live API test, crash helper) | PASS | `cargo test --lib ai::` |
+| Live app: tools, permissions, approval, estop, audit, Settings panel | PASS (11/11) | `scripts/t_ai.js` through the running app (note: it left append-only audit rows in the real database by design) |
+| LLM provider against the live API | NOT RUN | needs `ANTHROPIC_API_KEY`; contract tests use a local mock server |
+Known limits: a timed-out step's thread keeps running (documented); costs are $0 until the user enters model prices (none hard-coded); only one LLM provider; no router/circuit breaker yet; MCP server not built.
 
 ## Done this session (docs only, no application code touched)
 | Item | File | Status |

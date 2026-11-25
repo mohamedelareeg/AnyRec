@@ -1,5 +1,5 @@
 # ADR-0001 Keep Tauri + Rust core + web UI
-Status: proposed (26 Nov 2026)
+Status: accepted (user approved the direction on 26 Nov 2026)
 Context: Audit shows a working Tauri 2 desktop app (capture, FFmpeg render, Studio, installer). Rewriting would discard verified assets.
 Options: (a) keep and extend; (b) new server web app; (c) Electron/.NET rewrite.
 Decision: (a). AI modules live in the Rust core; heavy inference lives in out-of-process workers.

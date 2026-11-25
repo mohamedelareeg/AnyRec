@@ -6,13 +6,28 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 ## Existing product (kept as the render/assembly backbone)
 | Capability | Engine | Status | Evidence |
 |---|---|---|---|
-| Screen/region/window capture | WGC → DXGI → GDI | IMPLEMENTED+VERIFIED (screen); window/effects path re-test pending | Benchmarks 26 Nov: WGC 49–55 fps, 0 repeats after warm-up (`scripts/bench_all.sh`); `perf.json` per recording |
+| Screen/region/window capture | WGC → DXGI → GDI | IMPLEMENTED+VERIFIED (screen, window, effects-on) | Benchmarks 26 Nov: WGC 49–55 fps, 0 repeats after warm-up (`scripts/bench_all.sh`); `perf.json` per recording |
 | Hardware encoding | FFmpeg QSV/NVENC/AMF | IMPLEMENTED+VERIFIED (QSV only) | Recordings 26 Nov, `perf.json` encoder=qsv |
 | Studio timeline render | FFmpeg filtergraph | IMPLEMENTED+VERIFIED | Real exports 25 Nov (transition, chroma, blend, mask, speed ramp) |
 | Live effects (zoom/shake/glitch…) | Rust frame pipeline | IMPLEMENTED+VERIFIED | `fx::tests`, luminance/tint measured on a real recording |
 | Offline captions | whisper.cpp base.en | IMPLEMENTED+VERIFIED (English) | transcript editing tested; **Arabic not available** |
-| Performance telemetry/heat map | `perf.rs`, `perfview.js` | IMPLEMENTED-UNVERIFIED (UI) | data verified; report dialog not yet viewed live |
+| Performance telemetry/heat map | `perf.rs`, `perfview.js` | IMPLEMENTED+VERIFIED | data + dialog reviewed 26 Nov |
 | en/ar UI, profiles, wizard, tour, installer | — | IMPLEMENTED+VERIFIED | UI tests 25–26 Nov |
+
+## AI platform foundations (Milestone 1, `src-tauri/src/ai/`)
+| Capability | Status | Evidence |
+|---|---|---|
+| SQLite state (migrations, append-only audit triggers) | IMPLEMENTED+VERIFIED | `ai::db::tests` (3) |
+| Content-addressed asset store + lineage + stale cascade | IMPLEMENTED+VERIFIED | `ai::assets::tests` (4): key canonicalisation, cache hit runs generator once, stale only descendants |
+| Durable workflow engine (journal, retry/backoff, timeout, approval gates, cancel, emergency stop) | IMPLEMENTED+VERIFIED | `ai::workflow::tests` (8) incl. `survives_a_hard_crash_and_resumes` (child process `abort()`s mid-step; new process resumes; journaled step not re-run) |
+| Permission engine (4 modes, caps, allow-list, estop) | IMPLEMENTED+VERIFIED | `ai::perm::tests` (7) |
+| Tool registry (schema validation, approval bound to exact args, idempotency, audit without args) | IMPLEMENTED+VERIFIED | `ai::tools::tests` (9); Assistant mode denies a spend tool |
+| Cost ledger (job/day/month) | IMPLEMENTED+VERIFIED | `ai::ledger::tests` |
+| Secrets in Windows Credential Manager, redacted `Secret` type | IMPLEMENTED+VERIFIED | `ai::secrets::tests` (real credential store round-trip), `architecture_tests` (3) |
+| LLM provider: Anthropic Messages API adapter, error classification, billing from configured prices | IMPLEMENTED-UNVERIFIED against the live API | contract tests against a local mock server pass (4); live test `live_anthropic_round_trip` is `#[ignore]`d until `ANTHROPIC_API_KEY` is provided. **No prices are hard-coded; cost shows $0 until the user enters them.** |
+| Built-in tools: app.info, media.list, studio.projects, media.delete, llm.complete | IMPLEMENTED+VERIFIED (live app, `scripts/t_ai.js` 11/11); `llm.complete` itself still needs a real key | - |
+| MCP server over the registry | PLANNED | Milestone 2+ |
+| Hosted-first router with health/circuit breaker | PLANNED | one provider only so far |
 
 ## Target platform (all PLANNED unless stated)
 | Capability | Local engine (rec.) | Hosted engine (rec.) | Licence flag | Min hardware | Status |

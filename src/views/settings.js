@@ -5,7 +5,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -144,6 +144,7 @@ export async function renderSettings(el) {
     ai: () => `<h2>Captions &amp; plugins</h2><p class="sd">Everything runs on this PC.</p>
       ${row("Offline speech recognition", "whisper.cpp with the English base model", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Not installed"}</span>`)}
       ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
+    aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
     about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
       <div class="copyr"><b>© 2026 Mohamed El Sayed. All rights reserved.</b><span>Developer: Mohamed El Sayed · <button class="btn sm ghost" data-url="https://github.com/mohamedelareeg">github.com/mohamedelareeg</button></span><span>AnyRec and its design, source code, icons and documentation are the property of Mohamed El Sayed. You may use this application for your own recordings; copying, redistribution or resale of the application or its parts requires written permission.</span></div>
       <div class="sg">Version</div>
@@ -179,6 +180,7 @@ export async function renderSettings(el) {
     if (q) $$(".srow", el).forEach((r) => (r.hidden = !r.dataset.k.includes(q)));
     if (q) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
     wire();
+    if (sec === "aicore" && !q) renderAi();
   };
   const wire = () => {
     $("#sq", el).oninput = (e) => { query = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#sq", el); i.focus(); i.setSelectionRange(pos, pos); };
@@ -217,5 +219,32 @@ export async function renderSettings(el) {
     on("#expSet", async () => { try { const f = await api.writeText("AnyRec settings.json", JSON.stringify(settings, null, 2)); toast(`Saved ${f}`, "ok"); api.reveal(f).catch(() => {}); } catch (e) { toast(String(e), "err"); } });
     on("#reset", async () => { if (!(await confirmDialog("Reset all settings?", "Presets, overlays, brand kit and recorder defaults go back to factory values. Your recordings are not touched.", "Reset"))) return; const keep = new Set(["favs"]); for (const k of Object.keys(settings)) if (!keep.has(k)) delete settings[k]; saveSettings(); toast("Settings reset — reopen the recorder to see the defaults", "ok"); });
   };
+  async function renderAi() {
+    const box = $("#aicore", el); if (!box) return;
+    const [st, tools, audit, cost] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8)]);
+    const p = st.policy, modes = [["assistant", "Assistant", "read-only: it recommends, never acts"], ["approval", "Approval", "prepares actions and asks before each one"], ["supervised", "Supervised", "runs pre-approved categories, asks for the rest"], ["autonomous", "Autonomous", "runs authorised workflows within limits"]];
+    const when = (t) => new Date(t * 1000).toLocaleString();
+    box.innerHTML = `
+      <div class="sg">Autonomy</div>
+      <div class="modes">${modes.map(([k, n, d]) => `<button class="mode ${p.mode === k ? "on" : ""}" data-mode="${k}"><b>${n}</b><small>${d}</small></button>`).join("")}</div>
+      ${row("Emergency stop", "Stops every action and workflow until you turn it off", tog("estop", st.stopped))}
+      <div class="sg">Spend caps (USD)</div>
+      ${row("Per job", "", `<input class="in" type="number" min="0" step="0.5" data-cap="per_job_usd" value="${p.caps.per_job_usd}" style="width:110px">`)}
+      ${row("Per day", `Spent today: $${st.spent.day.toFixed(2)}`, `<input class="in" type="number" min="0" step="1" data-cap="per_day_usd" value="${p.caps.per_day_usd}" style="width:110px">`)}
+      ${row("Per month", `Spent this month: $${st.spent.month.toFixed(2)}`, `<input class="in" type="number" min="0" step="5" data-cap="per_month_usd" value="${p.caps.per_month_usd}" style="width:110px">`)}
+      <div class="sg">Language model (Anthropic)</div>
+      ${row("API key", st.anthropicKey ? "A key is stored in the Windows Credential Manager" : "Not set. The key is stored in the Windows Credential Manager and never shown or sent to the model.", `<input class="in" type="password" id="aikey" placeholder="${st.anthropicKey ? "•••••••• (stored)" : "sk-ant-…"}" style="width:230px"><button class="btn sm" id="aikeysave">Save</button>`)}
+      ${row("Price per million tokens", st.priced ? `Model ${esc(st.model)}: set` : `Model ${esc(st.model)}: not set, so costs show as $0 and caps cannot count it. Enter your plan's prices.`, `<input class="in" type="number" step="0.01" id="pin" placeholder="input $" style="width:90px"><input class="in" type="number" step="0.01" id="pout" placeholder="output $" style="width:90px"><button class="btn sm" id="psave">Save</button>`)}
+      <div class="sg">Tools (${tools.length})</div>
+      <div class="aitools">${tools.map((t) => `<div><b>${esc(t.name)}</b><span class="pill se-${t.sideEffect}">${t.sideEffect}</span><small>${esc(t.description)}</small></div>`).join("")}</div>
+      <div class="sg">Recent activity</div>
+      <div class="aiaudit">${audit.length ? audit.map((a) => `<div class="${a.decision}"><span>${when(a.ts)}</span><b>${esc(a.tool)}</b><em>${esc(a.decision)}</em><small>${esc(a.actor)}${a.reason ? " · " + esc(a.reason) : ""}</small></div>`).join("") : '<div class="mut">No tool calls yet.</div>'}</div>
+      ${cost.length ? `<div class="sg">Recent costs</div><div class="aiaudit">${cost.map((c) => `<div><span>${when(c.ts)}</span><b>${esc(c.provider)} · ${esc(c.model ?? "")}</b><em>$${c.usd.toFixed(4)}</em><small>${esc(c.units ?? "")}</small></div>`).join("")}</div>` : ""}`;
+    $$("[data-mode]", box).forEach((b) => (b.onclick = async () => { await api.aiSetPolicy({ ...p, mode: b.dataset.mode }); renderAi(); }));
+    $$("[data-cap]", box).forEach((i) => (i.onchange = async () => { const caps = { ...p.caps, [i.dataset.cap]: Math.max(0, +i.value || 0) }; await api.aiSetPolicy({ ...p, caps }); renderAi(); }));
+    $('[data-t="estop"]', box)?.addEventListener("click", async () => { await api.aiEstop(!st.stopped); renderAi(); });
+    $("#aikeysave", box).onclick = async () => { try { await api.aiSetKey("anthropic", $("#aikey", box).value); toast("Saved", "ok"); renderAi(); } catch (e) { toast(String(e), "err"); } };
+    $("#psave", box).onclick = async () => { const a = +$("#pin", box).value, b = +$("#pout", box).value; if (!(a > 0 && b > 0)) return toast("Enter both prices", "err"); await api.aiSetPrice(st.model, a, b); toast("Saved", "ok"); renderAi(); };
+  }
   draw();
 }
