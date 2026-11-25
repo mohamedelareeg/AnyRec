@@ -1,0 +1,19 @@
+{
+  "name": "anyrec",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node scripts/smoke.mjs fast",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "vite": "^6.0.0"
+  },
+  "author": "Mohamed El Sayed (https://github.com/mohamedelareeg)",
+  "homepage": "https://github.com/mohamedelareeg"
+}

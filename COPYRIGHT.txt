@@ -1,0 +1,15 @@
+AnyRec
+Copyright (c) 2026 Mohamed El Sayed. All rights reserved.
+
+Developer: Mohamed El Sayed (Senior .NET & Java Developer, Cairo, Egypt)
+GitHub:    https://github.com/mohamedelareeg
+
+AnyRec's design, source code, icons and documentation are the property of Mohamed El Sayed.
+You may use the application for your own recordings. Copying, redistribution or resale of the
+application or its parts requires written permission from the copyright holder.
+
+Third-party components (each under its own licence):
+  - FFmpeg (https://ffmpeg.org) - video encoding and export
+  - whisper.cpp (MIT) - offline speech recognition
+  - Tauri (MIT / Apache-2.0) - desktop application shell
+  - Rust crates: xcap, cpal, hound, image, base64, trash, dirs, windows
