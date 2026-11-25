@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>AnyRec load test</title>
+<style>html,body{margin:0;overflow:hidden}</style>
+<script>
+let n = 0; const cols = ["#ff0000", "#00ff00", "#0000ff"];
+(function loop() { n++; document.body.style.background = cols[n % 3]; requestAnimationFrame(loop); })();
+</script>
