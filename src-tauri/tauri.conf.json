@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AnyRec",
+  "version": "0.1.0",
+  "identifier": "app.anyrec.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "AnyRec",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 980,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$VIDEO/AnyRec/**",
+          "$LOCALDATA/AnyRec/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Mohamed El Sayed",
+    "copyright": "\u00a9 2026 Mohamed El Sayed. All rights reserved.",
+    "category": "Video",
+    "shortDescription": "Screen recorder and video studio",
+    "longDescription": "AnyRec records your screen, window, region and camera with live effects and overlays, and includes a full video editor.",
+    "resources": {
+      "bin/ffmpeg.exe": "ffmpeg.exe"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "English",
+          "Arabic"
+        ],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "startMenuFolder": "AnyRec",
+        "installerHooks": "installer/hooks.nsh",
+        "compression": "lzma"
+      }
+    },
+    "homepage": "https://github.com/mohamedelareeg"
+  }
+}
