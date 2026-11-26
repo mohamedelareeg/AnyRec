@@ -39,10 +39,12 @@ pub fn schedule(db: &Db, n: &NewPost) -> Result<String, String> {
     if !std::path::Path::new(&n.asset_path).is_file() { return Err(format!("the video file does not exist: {}", n.asset_path)); }
     let privacy = n.privacy.clone().unwrap_or_else(|| "private".into());
     if !["private", "unlisted", "public"].contains(&privacy.as_str()) { return Err("privacy must be private, unlisted or public".into()); }
-    super::hooks::run(db, "publish.pre", &mut json!({"platform": n.platform, "title": n.title.trim(), "caption": n.caption, "scheduled": n.scheduled}))?;
+    let warnings = super::hooks::run(db, "publish.pre", &mut json!({"platform": n.platform, "title": n.title.trim(), "caption": n.caption, "scheduled": n.scheduled}))?;
     let id = new_id("post"); let t = now();
     db.with(|c| c.execute("INSERT INTO post(id,platform,account,title,caption,asset_path,privacy,scheduled,state,campaign,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'scheduled',?9,?10,?10)",
         rusqlite::params![id, n.platform, n.account, n.title.trim(), n.caption, n.asset_path, privacy, n.scheduled, n.campaign, t]))?;
+    // "warn only" rules are shown on the calendar entry
+    if !warnings.is_empty() { set(db, &id, "scheduled", Some(&format!("Warning: {}", warnings.join("; "))), None); }
     Ok(id)
 }
 
@@ -117,6 +119,20 @@ pub fn metrics(db: &Db, post_id: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_warn_only_rule_is_shown_on_the_post_and_a_blocking_rule_stops_it() {
+        let db = super::Db::memory().unwrap();
+        let file = std::env::current_exe().unwrap().to_string_lossy().to_string();
+        let rule = |enforcement: &str| crate::ai::rules::Rule { text: format!("{enforcement} short titles"), scope: "user".into(), applies: "publish".into(), enforcement: enforcement.into(), spec: Some(serde_json::json!({"type": "max_length", "field": "title", "limit": 3})), ..Default::default() };
+        let post = super::NewPost { platform: "youtube".into(), account: "@a".into(), title: "a long title".into(), caption: String::new(), asset_path: file, privacy: None, scheduled: 4_000_000_000, campaign: None };
+        crate::ai::rules::add(&db, "user", rule("check")).unwrap();
+        let id = super::schedule(&db, &post).unwrap();
+        assert!(super::get(&db, &id).unwrap().error.unwrap().starts_with("Warning: does not meet"));
+        crate::ai::rules::add(&db, "user", rule("block")).unwrap();
+        assert!(super::schedule(&db, &post).unwrap_err().contains("blocked by rule"));
+        assert_eq!(super::list(&db).len(), 1);
+    }
+
     use super::*;
     use perm::Mode;
     use std::sync::atomic::{AtomicUsize, Ordering};
