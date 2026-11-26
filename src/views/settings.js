@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -150,6 +150,7 @@ export async function renderSettings(el) {
     rules: () => `<h2>Rules &amp; hooks</h2><p class="sd">Guidance rules are told to the agent. Check and block rules are enforced by the app when you publish. Suggested and imported rules stay off until you switch them on. New rules apply to new chats.</p><div id="rules"><div class="mut">Loading…</div></div>`,
     skills: () => `<h2>Skills</h2><p class="sd">Instructions the agent loads when a task calls for them (the open Agent Skills format). Only names and descriptions are sent until one is used. Scripts are never run. Imported and suggested skills stay off until you switch them on; read them first. Changes apply to new chats.</p>
       <div class="row gap wrap"><button class="btn sm" id="skimp">Import a skill (choose its SKILL.md)</button><span class="mut" id="skinfo"></span></div><div id="skills"><div class="mut">Loading…</div></div>`,
+    mcp: () => `<h2>MCP servers</h2><p class="sd">Connect tools from other programs and services. Every tool starts off. Allow only what you need, and say what each can do: "destructive" always asks first. A tool that changes is switched off until you review it. A local server is a normal program with your rights.</p><div id="mcpbox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -192,6 +193,7 @@ export async function renderSettings(el) {
     if (sec === "caps" && !q) bindCaps();
     if (sec === "rules" && !q) renderRules();
     if (sec === "skills" && !q) renderSkills();
+    if (sec === "mcp" && !q) renderMcp();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -318,6 +320,38 @@ export async function renderSettings(el) {
       row.querySelector('[data-sk="export"]').onclick = async () => { try { toast(`Saved to ${await api.skillExport(name)}`, "ok"); } catch (e) { toast(String(e), "err"); } };
       row.querySelector('[data-sk="remove"]')?.addEventListener("click", async () => { if (await confirmDialog("Remove skill?", `${name} is moved to the Recycle Bin.`, "Remove")) run(() => api.skillRemove(name)); });
       row.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.capEnable(`skill.${name}`, on)); };
+    });
+  }
+  async function renderMcp() {
+    const list = await api.mcpList(); const box = $("#mcpbox", el); if (!box) return;
+    const kinds = ["read", "write", "spend", "publish", "destructive"];
+    box.innerHTML = `
+      <div class="sg">Add a server</div>
+      <div class="row gap wrap"><input class="in" id="mname" placeholder="short name, e.g. github" style="width:170px"><select class="in" id="mkind"><option value="http">Web address</option><option value="stdio">Program on this PC</option></select>
+        <input class="in" id="murl" placeholder="https://…" style="width:300px"><input class="in" type="password" id="mtoken" placeholder="access token (optional)" style="width:190px">
+        <textarea class="in" id="margv" rows="3" placeholder="program on the first line, then one argument per line" style="width:420px" hidden></textarea><button class="btn pri" id="madd">Add</button></div>
+      <div class="sg">Servers</div>
+      ${list.length ? list.map((s) => `<div class="mcps" data-srv="${esc(s.name)}"><div class="capr ${s.enabled ? "ready" : "disabled"}"><div class="grow"><b dir="ltr">${esc(s.name)}</b> <span class="capst">${s.enabled ? "on" : "off"}</span><small dir="ltr">${esc(s.transport === "http" ? s.target.url : (s.target.argv || []).join(" "))}${s.era ? " · protocol " + esc(s.era) : ""}${s.hasToken ? " · token stored" : ""}</small>${s.error ? `<small>${esc(s.error)}</small>` : ""}</div>
+          <button class="btn sm pri" data-ref>Connect / refresh</button><button class="btn sm" data-del>Remove</button><button class="btn sm" data-sw="${s.enabled ? "" : "1"}">${s.enabled ? "Disable" : "Enable"}</button></div>
+        ${s.tools.map((t) => `<div class="capr mcpt ${t.allowed ? "ready" : "disabled"}" data-tool="${esc(t.name)}"><div class="grow"><b dir="ltr">${esc(t.name)}</b> <span class="capst">${t.allowed ? "allowed" : "off"}</span><div dir="auto">${esc(t.description)}</div>${t.note ? `<small>${esc(t.note)}</small>` : ""}${t.previous ? `<small>Before: ${esc(t.previous)}</small>` : ""}</div>
+          <select class="in" data-se>${kinds.map((k) => `<option ${k === t.side_effect ? "selected" : ""}>${k}</option>`).join("")}</select><button class="btn sm ${t.allowed ? "" : "pri"}" data-al="${t.allowed ? "" : "1"}">${t.allowed ? "Block" : "Allow"}</button></div>`).join("")}</div>`).join("") : '<div class="mut">No servers yet.</div>'}`;
+    const run = async (f) => { try { await f(); } catch (e) { toast(String(e), "err"); } renderMcp(); };
+    $("#mkind", box).onchange = (e) => { const local = e.target.value === "stdio"; $("#margv", box).hidden = !local; $("#murl", box).hidden = local; $("#mtoken", box).hidden = local; };
+    $("#madd", box).onclick = async () => {
+      const kind = $("#mkind", box).value, name = $("#mname", box).value.trim(), argv = $("#margv", box).value.split("\n").map((x) => x.trim()).filter(Boolean);
+      try { await api.mcpAdd(name, kind, kind === "stdio" ? argv : [], kind === "http" ? $("#murl", box).value : "", kind === "http" ? $("#mtoken", box).value : ""); const r = await api.mcpRefresh(name); toast(`${r.tools} tool(s) found, all off`, "ok"); } catch (e) { toast(String(e), "err"); }
+      renderMcp();
+    };
+    $$("[data-srv]", box).forEach((card) => {
+      const server = card.dataset.srv;
+      card.querySelector("[data-ref]").onclick = () => run(async () => { const r = await api.mcpRefresh(server); toast(`${r.tools} tool(s), ${r.added} new, ${r.changed} changed`, "ok"); });
+      card.querySelector("[data-sw]").onclick = (e) => { const on = !!e.currentTarget.dataset.sw; run(() => api.mcpEnable(server, on)); };
+      card.querySelector("[data-del]").onclick = async () => { if (await confirmDialog("Remove server?", `${server} and its stored token are removed.`, "Remove")) run(() => api.mcpRemove(server)); };
+      card.querySelectorAll("[data-tool]").forEach((row) => {
+        const tool = row.dataset.tool, kind = () => row.querySelector("[data-se]").value;
+        row.querySelector("[data-al]").onclick = (e) => { const on = !!e.currentTarget.dataset.al; run(() => api.mcpAllow(server, tool, on, kind())); };
+        row.querySelector("[data-se]").onchange = () => { const on = row.classList.contains("ready"); run(() => api.mcpAllow(server, tool, on, kind())); };
+      });
     });
   }
   let capQuery = "", capTimer = null;

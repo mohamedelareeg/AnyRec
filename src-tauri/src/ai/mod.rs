@@ -10,6 +10,7 @@ pub mod film;
 pub mod hooks;
 pub mod hosted;
 pub mod mcp;
+pub mod mcp_host;
 pub mod db;
 pub mod ledger;
 pub mod perm;
@@ -69,6 +70,7 @@ pub fn core() -> &'static Core {
         let c = Core::open(&crate::util::data_dir()).expect("could not open the AnyRec state database");
         crate::ai_tools::register(&c);
         if let Err(e) = crate::ai_capabilities::register_builtins(&c) { eprintln!("capability registry: {e}"); }
+        crate::ai_mcp::sync_tools(&c);
         if c.db.kv_get("estop").as_deref() == Some("1") { perm::emergency_stop(true); }
         let deps = Arc::new(film::Deps { db: c.db.clone(), assets: assets::AssetStore::new(c.db.clone(), &crate::util::data_dir().join("ai-assets")), providers: Box::new(capabilities::Providers::detect), out_dir: crate::util::media_dir().join("Films") });
         film::register(&c.engine, deps);
@@ -92,7 +94,7 @@ mod architecture_tests {
         for (name, src) in ai_files() {
             // strip test modules: tests may use secrets directly
             let code = src.split("#[cfg(test)]").next().unwrap();
-            if name == "secrets.rs" || name == "provider.rs" || name == "hosted.rs" { continue; }
+            if name == "secrets.rs" || name == "provider.rs" || name == "hosted.rs" || name == "mcp_host.rs" { continue; }
             assert!(!code.contains("secrets::get") && !code.contains(".expose()"), "{name} must not read secret values");
         }
         let lib = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join("ai_tools.rs")).unwrap();

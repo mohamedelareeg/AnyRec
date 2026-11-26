@@ -31,6 +31,7 @@ impl Tool {
 pub struct Registry { tools: Mutex<BTreeMap<String, Arc<Tool>>> }
 impl Registry {
     pub fn register(&self, t: Tool) { self.tools.lock().unwrap().insert(t.name.clone(), Arc::new(t)); }
+    pub fn unregister_prefix(&self, prefix: &str) { self.tools.lock().unwrap().retain(|n, _| !n.starts_with(prefix)); }
     pub fn get(&self, name: &str) -> Option<Arc<Tool>> { self.tools.lock().unwrap().get(name).cloned() }
     /// Machine-readable catalogue (what an LLM or an MCP client is shown).
     pub fn describe(&self) -> Vec<Value> {

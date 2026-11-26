@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 5: MCP host and server (26 Nov 2026)
+- Specification revision 2026-07-28 read from modelcontextprotocol.io (core, stdio, Streamable HTTP, discovery, versioning, tools, resources, prompts). Pagination, caching, MRTR and subscription pages were not read in full.
+- Host (`ai/mcp_host.rs`): local programs and web servers, current revision with fallback to the `initialize` handshake. Tools start off, default to "destructive", are pinned to name + description + schema and re-checked before each call, namespaced `mcp.<server>.<tool>`, capped at 20k characters and 30 calls a minute, failing servers switch off after 5 errors. Local programs get a minimal environment and need a Windows confirmation to add.
+- Server: `server/discover`, per-request `_meta`, result types and cache fields, resources and prompts, older clients still served.
+- Verified: unit tests against `scripts/mcp_mock.mjs` (a test double) over stdio and HTTP in both eras; `scripts/t_mcp.js` in a packaged debug build over HTTP; the real binary answered discover and resources/list. **No real third-party server or client has been tried.** The local-program confirmation dialog was not clicked in a test.
+- Not done: sandbox, OAuth, catalog, HTTP server transport, tasks, multi round-trip input, apps, subscriptions, `x-mcp-header`, connection reuse, per-agent server limits.
+
 ## Agent platform slice 4: Agent Skills (26 Nov 2026)
 - `ai/skills.rs` follows agentskills.io/specification (read 26 Nov): `SKILL.md` frontmatter and naming rules, name and description in the index, body on `skill.load`, reference files on `skill.read`.
 - 13 built-in skills in `src-tauri/skills/`. User skills live in `%LOCALAPPDATA%\AnyRec\skills`: quarantined on import, change or agent proposal; phrase scan blocks enabling; scripts are never copied or run.

@@ -222,7 +222,9 @@ impl Run<'_> {
         if let Some(m) = session["messages"].as_array_mut() { m.push(json!({"role": "user", "content": content})); }
         self.keep(session, json!({"kind": "user", "text": text.trim(), "files": added}));
         save(self.core, session);
-        let tools_list = tool_defs(self.core);
+        // the tool list is fixed when a chat starts: changing it later would invalidate the earlier turns
+        if !session["tools"].is_array() { session["tools"] = json!(tool_defs(self.core)); }
+        let tools_list = session["tools"].as_array().cloned().unwrap_or_default();
         let out = self.turns(session, &tools_list);
         if let Err(e) = &out { self.keep(session, json!({"kind": "error", "text": e})); }
         save(self.core, session);

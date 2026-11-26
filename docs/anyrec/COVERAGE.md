@@ -90,12 +90,12 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | Item | Status | Note |
 |---|---|---|
 | capability registry and index | IMPLEMENTED+VERIFIED | keyword and trigram search; no embeddings |
-| MCP server: tools | IMPLEMENTED+VERIFIED | protocol level; no third-party client |
-| MCP server: resources and prompts | PLANNED |  |
+| MCP server: tools | IMPLEMENTED+VERIFIED | revision 2026-07-28 and older handshake; no third-party client |
+| MCP server: resources and prompts | IMPLEMENTED+VERIFIED | 4 read-only resources, 3 prompts; no third-party client |
 | MCP Tasks, multi round-trip, Apps | PLANNED |  |
 | MCP OAuth and client metadata | PLANNED |  |
-| MCP host: catalog, OAuth, stdio sandbox | PLANNED |  |
-| MCP host: namespacing, allowlists, poisoning defence, lazy schemas | PLANNED |  |
+| MCP host: catalog, OAuth, stdio sandbox | PLANNED | local and HTTP servers connect; no catalog, OAuth or sandbox |
+| MCP host: namespacing, allowlists, poisoning defence, lazy schemas | IMPLEMENTED+VERIFIED | namespacing, per-tool allow, pinning, caps; schemas are not lazy; tested against our own test server only |
 | Agent Skills | IMPLEMENTED+VERIFIED | SKILL.md, progressive disclosure, 13 built-ins, folder import/export, scan, agent proposals; no scripts, zip/git import or workspace/project scopes; not tried with a live model |
 | layered rules and AGENTS.md | IMPLEMENTED+VERIFIED | agent guidance and publishing checks; no natural-language editor card or per-turn selection |
 | hooks | IMPLEMENTED+VERIFIED | five built-in code hooks on four events; no webhook, judge or human hooks, no time limits |

@@ -89,5 +89,7 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Task system: dependency trees, checklists with evidence, leases, tool-task runner, films as tasks, Tasks screen | IMPLEMENTED+VERIFIED (core; see COVERAGE.md for what is missing) | `ai::tasks::tests`, `ai_tasks::tests`, `scripts/t_tasks.js` |
 | Layered rules, built-in hooks, price guard, plugin opt-in | IMPLEMENTED+VERIFIED (core; see COVERAGE.md) | `ai::rules::tests`, `ai::hooks::tests`, `ai_rules::tests`, `scripts/t_rules.js` |
 | Agent Skills (format, 13 built-ins, quarantine, load on demand) | IMPLEMENTED+VERIFIED (no live model; no scripts) | `ai::skills::tests`, `scripts/t_skills.js` |
+| Outside MCP servers (stdio and HTTP) with per-tool allow and pinning | IMPLEMENTED+VERIFIED against a test server only; no sandbox or OAuth | `ai::mcp_host::tests`, `ai_mcp::tests`, `scripts/t_mcp.js` |
+| MCP server: revision 2026-07-28, resources, prompts | IMPLEMENTED+VERIFIED at protocol level; no third-party client | `ai::mcp::tests` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

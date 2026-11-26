@@ -41,7 +41,7 @@ fn builtin(id: String, kind: &str, description: String, triggers: &[&str], provi
 fn short(d: &str) -> String { d.split(". ").next().unwrap_or(d).split_whitespace().take(25).collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string() + "." }
 
 pub fn builtins(core: &Core) -> Vec<Manifest> {
-    let mut out: Vec<Manifest> = core.tools.describe().iter().map(|t| {
+    let mut out: Vec<Manifest> = core.tools.describe().iter().filter(|t| !t["name"].as_str().unwrap_or("").starts_with("mcp.")).map(|t| {
         let name = t["name"].as_str().unwrap_or("");
         let (triggers, providers) = TOOL_META.iter().find(|m| m.0 == name).map(|m| (m.1, m.2)).unwrap_or((&[], &[]));
         builtin(format!("tool.{name}"), "tool", short(t["description"].as_str().unwrap_or(name)), triggers, providers, &[], &t["sideEffect"].as_str().unwrap_or("read").to_lowercase())
