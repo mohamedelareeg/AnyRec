@@ -85,7 +85,7 @@ pub fn ai_cost(limit: Option<i64>) -> Value { json!(ledger::recent(&ai::core().d
 pub fn ai_estop(on: bool) { perm::emergency_stop(on); }
 #[tauri::command]
 pub fn ai_set_key(name: String, value: String) -> Result<(), String> {
-    if !["anthropic"].contains(&name.as_str()) { return Err("unknown provider".into()); }
+    if !["anthropic", "image", "tts"].contains(&name.as_str()) { return Err("unknown provider".into()); }
     if value.trim().is_empty() { secrets::delete(&name).or(Ok(())) } else { secrets::set(&name, value.trim()) }
 }
 #[tauri::command]
@@ -153,3 +153,12 @@ pub fn film_decide(run_id: String, approval_id: String, ok: bool) -> Result<(), 
 
 #[tauri::command]
 pub fn film_cancel(run_id: String) { ai::core().engine.cancel(&run_id); }
+
+/// Settings for a hosted image / speech service (OpenAI-compatible shape). The key is stored separately via `ai_set_key`.
+#[tauri::command]
+pub fn ai_set_hosted(kind: String, config: ai::hosted::HostedConfig) -> Result<(), String> { ai::hosted::set_config(&ai::core().db, &kind, &config) }
+#[tauri::command]
+pub fn ai_get_hosted() -> Value {
+    let db = &ai::core().db;
+    json!({ "image": ai::hosted::config(db, "image"), "tts": ai::hosted::config(db, "tts"), "imageKey": secrets::exists("image"), "ttsKey": secrets::exists("tts") })
+}

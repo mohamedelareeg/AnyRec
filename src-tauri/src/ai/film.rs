@@ -89,6 +89,19 @@ fn bible_brief(b: &Value) -> String {
 Story bible (use these ids):{t}") }
 }
 
+fn done(o: Outcome) -> Result<Value, StepError> { match o { Outcome::Done(v) => Ok(v), _ => Err(StepError::fatal("unexpected step outcome")) } }
+
+/// Which shots (0-based) overlap any black / frozen segment, given each shot's duration.
+pub fn shots_with_defects(defects: &Value, shot_seconds: &[f64]) -> Vec<usize> {
+    let mut starts = vec![]; let mut t = 0.0; for s in shot_seconds { starts.push((t, t + s)); t += s; }
+    let mut bad: Vec<usize> = vec![];
+    for d in defects.as_array().into_iter().flatten() {
+        let (a, b) = (d[1].as_f64().unwrap_or(0.0), d[2].as_f64().unwrap_or(0.0));
+        for (i, (s, e)) in starts.iter().enumerate() { if a < *e - 0.2 && b > *s + 0.2 && !bad.contains(&i) { bad.push(i); } }
+    }
+    bad.sort(); bad
+}
+
 fn slug(s: &str) -> String { let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect(); t.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-").chars().take(48).collect() }
 
 fn record(d: &Deps, run: &str, provider: &str, model: &str, kind: &str, units: Value, usd: f64) { let _ = ledger::record(&d.db, Some(run), provider, model, kind, &units, usd); }
@@ -116,7 +129,7 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
     let review = StepDef::approval_gate("review", "Approve the script and shot list. Paid image / voice / music generation starts after you approve.");
 
     let d2 = deps.clone();
-    let visuals = StepDef::new("visuals", move |ctx: &StepCtx, st: &Value| {
+    let visuals_f = Arc::new(move |ctx: &StepCtx, st: &Value| -> Result<Outcome, StepError> {
         let d = &d2;
         let p = (d.providers)();
         let (w, h, fps) = (st["input"]["width"].as_u64().unwrap_or(1280) as u32, st["input"]["height"].as_u64().unwrap_or(720) as u32, st["input"]["fps"].as_u64().unwrap_or(30) as u32);
@@ -126,15 +139,16 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         let image = p.image().map_err(prov)?;
         for (i, shot) in st["plan"]["shots"].as_array().cloned().unwrap_or_default().iter().enumerate() {
             budget(d, &ctx.run_id)?;
+            let seed_i = 1000 + i as i64 + 100 * st["salt"][i.to_string()].as_i64().unwrap_or(0);
             // the key depends on this shot's prompt only (not the whole plan) -> editing another shot never invalidates it
             let params = json!({"w": w, "h": h, "style": style});
             let composed = compose_prompt(shot, &st["input"]["bible"]);
-            let key = asset_key(&json!({"prompt": composed}), &image.id(), "1", &params, Some(1000 + i as i64));
-            let spec = |kind: &'static str, model: &'static str| Spec { kind, ext: "png", model, version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i}), parents: &[], licence: vec![] };
+            let key = asset_key(&json!({"prompt": composed}), &image.id(), "1", &params, Some(seed_i));
+            let spec = |kind: &'static str, model: &'static str| Spec { kind, ext: "png", model, version: "1", params: &params, seed: Some(seed_i), meta: json!({"shot": i}), parents: &[], licence: vec![] };
             let _ = spec;
             let mut model_used = String::new(); let mut licence = vec![]; let mut usd = 0.0;
-            let (asset, hit) = d.assets.get_or_create(&key, &Spec { kind: "image", ext: "png", model: &image.id(), version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i, "prompt": composed}), parents: &[plan_key.clone()], licence: vec![] }, || {
-                let g = image.generate(&ImageReq { prompt: format!("{composed}. Style: {style}"), width: w, height: h, seed: Some(1000 + i as i64), style: style.clone() }).map_err(|e| e.msg)?;
+            let (asset, hit) = d.assets.get_or_create(&key, &Spec { kind: "image", ext: "png", model: &image.id(), version: "1", params: &params, seed: Some(seed_i), meta: json!({"shot": i, "prompt": composed}), parents: &[plan_key.clone()], licence: vec![] }, || {
+                let g = image.generate(&ImageReq { prompt: format!("{composed}. Style: {style}"), width: w, height: h, seed: Some(seed_i), style: style.clone() }).map_err(|e| e.msg)?;
                 model_used = g.model.clone(); licence = g.licence.clone(); usd = g.usd;
                 Ok(g.bytes)
             }).map_err(fatal)?;
@@ -160,8 +174,8 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         let mut st2 = st.clone();
         st2["stills"] = json!(stills); st2["clips"] = json!(clips); st2["notes"] = json!(notes);
         Ok(Outcome::Done(st2))
-    })
-    .retries(1, 500);
+});
+    let visuals = { let f = visuals_f.clone(); StepDef::new("visuals", move |c: &StepCtx, v: &Value| f(c, v)).retries(1, 500) };
 
     let d3 = deps.clone();
     let narration = StepDef::new("narration", move |ctx: &StepCtx, st: &Value| {
@@ -221,7 +235,7 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
     });
 
     let d5 = deps.clone();
-    let assemble_step = StepDef::new("assemble", move |ctx: &StepCtx, st: &Value| {
+    let assemble_f = Arc::new(move |ctx: &StepCtx, st: &Value| -> Result<Outcome, StepError> {
         let d = &d5;
         let shots_json = st["plan"]["shots"].as_array().cloned().unwrap_or_default();
         let secs: Vec<f64> = st["shot_seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
@@ -249,18 +263,36 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         let mut st2 = st.clone();
         st2["out"] = json!(rep.out); st2["srt"] = json!(rep.srt); st2["provenance"] = json!(rep.provenance); st2["seconds"] = json!(rep.seconds); st2["film_key"] = json!(film_key);
         Ok(Outcome::Done(st2))
-    })
-    .retries(1, 300);
+});
+    let assemble_step = { let f = assemble_f.clone(); StepDef::new("assemble", move |c: &StepCtx, v: &Value| f(c, v)).retries(1, 300) };
 
-    let qa_step = StepDef::new("qa", move |_ctx: &StepCtx, st: &Value| {
+    let qa_f = Arc::new(move |ctx: &StepCtx, st: &Value| -> Result<Outcome, StepError> {
         let out = PathBuf::from(st["out"].as_str().unwrap_or(""));
         let q = assemble::qa(&out, st["seconds"].as_f64().unwrap_or(0.0), -14.0).map_err(fatal)?;
         let mut st2 = st.clone();
-        st2["qa"] = json!({"seconds": q.seconds, "lufs": q.lufs, "truePeak": q.true_peak, "black": q.black_segments, "freeze": q.freeze_segments, "silence": q.silence_segments, "issues": q.issues, "passed": q.issues.is_empty()});
+        st2["qa"] = json!({"seconds": q.seconds, "lufs": q.lufs, "truePeak": q.true_peak, "black": q.black_segments, "freeze": q.freeze_segments, "silence": q.silence_segments, "issues": q.issues, "defects": q.defects, "passed": q.issues.is_empty()});
         Ok(Outcome::Done(st2))
+});
+    let qa_step = { let f = qa_f.clone(); StepDef::new("qa", move |c: &StepCtx, v: &Value| f(c, v)) };    let (vf, af, qf) = (visuals_f.clone(), assemble_f.clone(), qa_f.clone());
+    // One targeted repair: shots whose time range contains a black / frozen segment get a new seed (a new image); everything else is
+    // served from the cache, then the film is reassembled and checked again. Defects that cannot be tied to a shot (loudness, silence) are reported, not "fixed".
+    let repair = StepDef::new("repair", move |ctx: &StepCtx, st: &Value| {
+        if st["qa"]["passed"] == json!(true) || st["repairs"].as_u64().unwrap_or(0) >= 1 { return Ok(Outcome::Done(st.clone())); }
+        let secs: Vec<f64> = st["shot_seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+        let bad = shots_with_defects(&st["qa"]["defects"], &secs);
+        let mut st2 = st.clone();
+        if bad.is_empty() { st2["repair"] = json!({"attempted": false, "reason": "the remaining issues cannot be tied to a single shot"}); return Ok(Outcome::Done(st2)); }
+        for i in &bad { let k = i.to_string(); let n = st2["salt"][&k].as_i64().unwrap_or(0) + 1; st2["salt"][&k] = json!(n); }
+        st2["repairs"] = json!(1);
+        let first_issues = st["qa"]["issues"].clone();
+        let mut cur = done(vf(ctx, &st2)?)?;
+        cur = done(af(ctx, &cur)?)?;
+        cur = done(qf(ctx, &cur)?)?;
+        cur["repair"] = json!({"attempted": true, "shots": bad, "before": first_issues, "after": cur["qa"]["issues"], "superseded_file": st["out"]});
+        Ok(Outcome::Done(cur))
     });
 
-    WorkflowDef { name: WORKFLOW.into(), steps: vec![plan, review, visuals, narration, music, assemble_step, qa_step] }
+    WorkflowDef { name: WORKFLOW.into(), steps: vec![plan, review, visuals, narration, music, assemble_step, qa_step, repair] }
 }
 
 pub fn register(engine: &Engine, deps: Arc<Deps>) { engine.register(definition(deps)); }
@@ -297,6 +329,12 @@ mod tests {
             self.0.fetch_add(1, Ordering::SeqCst);
             let p = std::env::temp_dir().join(crate::ai::db::new_id("fi") + ".png");
             let col = (r.prompt.len() * 37) % 200 + 30;
+            if r.seed == Some(1001) && r.prompt.contains("sabotage") { // TEST DOUBLE: the first attempt at shot 2 comes back black
+                let st = crate::util::ffmpeg_cmd().args(["-y", "-v", "error", "-f", "lavfi", "-i", &format!("color=c=black:s={}x{}:d=1", r.width, r.height), "-frames:v", "1"]).arg(&p).status().unwrap();
+                assert!(st.success());
+                let b = std::fs::read(&p).unwrap(); let _ = std::fs::remove_file(&p);
+                return Ok(Generated { bytes: b, ext: "png".into(), model: "fake-image".into(), version: "1".into(), usd: 0.0, licence: vec!["test-double".into()] });
+            }
             let st = crate::util::ffmpeg_cmd().args(["-y", "-v", "error", "-f", "lavfi", "-i", &format!("gradients=s={}x{}:c0=0x{:02x}3040:c1=0xd0{:02x}60:d=1", r.width, r.height, col, col), "-vf", "drawgrid=w=64:h=64:t=2:c=white@0.5,noise=alls=30:allf=t", "-frames:v", "1"]).arg(&p).status().unwrap();
             assert!(st.success());
             let b = std::fs::read(&p).unwrap(); let _ = std::fs::remove_file(&p);
@@ -378,6 +416,38 @@ mod tests {
         let p = compose_prompt(&json!({"visual_prompt": "A wide view", "characters": ["ava"], "location": "mars"}), &b);
         assert!(p.contains("ava: red suit") && p.contains("location mars: dust") && !p.contains("grey coat"));
         assert_eq!(compose_prompt(&json!({"visual_prompt": "x"}), &json!(null)), "x");
+    }
+
+
+    #[test]
+    fn qa_finds_a_black_shot_and_one_targeted_repair_regenerates_only_that_shot() {
+        if crate::ai::tts_sapi::installed_voices().is_empty() { eprintln!("SKIPPED: no Windows voices"); return; }
+        let db = Arc::new(Db::memory().unwrap());
+        let root = std::env::temp_dir().join(crate::ai::db::new_id("repair-test"));
+        let engine = Engine::new(db.clone());
+        let topics = Arc::new(Mutex::new(vec!["the landing site", "the sabotage room", "the glowing city"]));
+        let imgs = Arc::new(AtomicUsize::new(0));
+        let (t2, i2) = (topics.clone(), imgs.clone());
+        let deps = Arc::new(Deps { db: db.clone(), assets: AssetStore::new(db.clone(), &root.join("assets")), out_dir: root.join("out"),
+            providers: Box::new(move || Providers { llm: Some(Arc::new(FakeLlm(t2.clone()))), image: Some(Arc::new(FakeImage(i2.clone()))), tts: Some(Arc::new(crate::ai::tts_sapi::SapiTts)), ..Default::default() }) });
+        register(&engine, deps);
+        let id = engine.start(WORKFLOW, &input("a city under Mars", "en", 3)).unwrap();
+        let apr = match engine.run(&id).unwrap() { RunState::WaitingApproval(a) => a, s => panic!("{s:?}") };
+        engine.approve(&apr, true).unwrap();
+        let v = match engine.run(&id).unwrap() { RunState::Done(v) => v, s => panic!("{s:?}") };
+        assert_eq!(v["repair"]["attempted"], json!(true), "{}", v["repair"]);
+        assert_eq!(v["repair"]["shots"], json!([1]), "only the black shot is repaired");
+        assert!(v["repair"]["before"].to_string().contains("black"), "{}", v["repair"]);
+        assert_eq!(imgs.load(Ordering::SeqCst), 4, "3 first images + 1 regenerated");
+        assert_eq!(v["qa"]["passed"], json!(true), "after repair: {}", v["qa"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn defects_map_to_the_shots_they_overlap() {
+        let d = json!([["black", 4.1, 8.0], ["freeze", 13.0, 15.0]]);
+        assert_eq!(shots_with_defects(&d, &[4.0, 4.0, 4.0, 4.0]), vec![1, 3]);
+        assert!(shots_with_defects(&json!([]), &[4.0]).is_empty());
     }
 
     #[test]

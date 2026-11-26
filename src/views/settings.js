@@ -225,7 +225,7 @@ export async function renderSettings(el) {
   async function renderFilms() {
     const box = $("#films", el); if (!box) return;
     clearTimeout(filmTimer);
-    const [caps, runs] = await Promise.all([api.filmCaps(), api.filmRuns()]);
+    const [caps, runs, hosted] = await Promise.all([api.filmCaps(), api.filmRuns(), api.aiGetHosted()]);
     const dot = (ok, n, note) => `<div class="fcap ${ok ? "ok" : "no"}"><b>${n}</b><span>${ok ? "connected" : "not connected"}</span>${!ok && note ? `<small>${note}</small>` : ""}</div>`;
     let run = null;
     if (filmRun) run = await api.filmStatus(filmRun);
@@ -234,6 +234,16 @@ export async function renderSettings(el) {
     box.innerHTML = `
       <div class="sg">What this PC can do now</div>
       <div class="fcaps">${dot(caps.llm, "Script (Claude)", "add an API key in AI control")}${dot(caps.image, "Images", "needs a hosted provider")}${dot(caps.video, "Video clips", "optional: stills with camera motion are used instead")}${dot(caps.tts, "Narration (Windows voices)", "")}${dot(caps.music, "Music", "optional: the film has no music")}</div>
+      <div class="sg">Connect a hosted service (optional)</div>
+      <p class="mut">Any service that offers the common OpenAI-style endpoints (<code>/v1/images/generations</code>, <code>/v1/audio/speech</code>), or a local server with them. Keys go to the Windows Credential Manager. Prices are yours to enter; empty means unpriced.</p>
+      ${["image", "tts"].map((k) => { const c = hosted[k] || {}; return `<div class="fprov" data-k="${k}"><b>${k === "image" ? "Image generation" : "Narration voice"}</b>
+        <input class="in" data-f="base_url" placeholder="https://… base URL" value="${esc(c.base_url || "")}">
+        <input class="in" data-f="model" placeholder="model" value="${esc(c.model || "")}" style="width:140px">
+        ${k === "tts" ? `<input class="in" data-f="voice" placeholder="voice" value="${esc(c.voice || "")}" style="width:100px"><input class="in" data-f="languages" placeholder="languages e.g. en,ar" value="${esc((c.languages || []).join(","))}" style="width:150px">` : ""}
+        <input class="in" type="number" step="0.001" data-f="usd_per_unit" placeholder="${k === "image" ? "$ per image" : "$ per 1000 chars"}" value="${c.usd_per_unit || ""}" style="width:120px">
+        <input class="in" data-f="licence" placeholder="licence note" value="${esc(c.licence || "")}" style="width:160px">
+        <input class="in" type="password" data-f="key" placeholder="${hosted[k + "Key"] ? "•••• (key stored)" : "API key"}" style="width:160px">
+        <button class="btn sm" data-save="${k}">Save</button></div>`; }).join("")}
       <div class="sg">New film</div>
       ${row("Idea", "One or two sentences", `<input class="in" id="fidea" style="width:320px" placeholder="A city found under the dust of Mars">`)}
       ${row("Shots", "1 to 12", `<input class="in" type="number" id="fshots" min="1" max="12" value="3" style="width:80px">`)}
@@ -249,6 +259,14 @@ export async function renderSettings(el) {
            <div class="mut">Marked as AI-generated in the file metadata and a provenance sidecar. C2PA signing is not implemented yet.</div></div>` : ""}
         ${["running", "pending"].includes(run.state) ? `<div class="rowa"><button class="btn sm" id="fcancel">Cancel</button></div>` : ""}` : ""}
       ${runs.length ? `<div class="sg">Previous films</div><div class="aiaudit">${runs.map((r) => `<div data-run="${r.id}"><span>${new Date(r.created * 1000).toLocaleString()}</span><b>${esc(r.idea ?? "")}</b><em>${esc(r.state)}</em></div>`).join("")}</div>` : ""}`;
+    $$("[data-save]", box).forEach((b) => (b.onclick = async () => {
+      const k = b.dataset.save, row = box.querySelector(`.fprov[data-k="${k}"]`), v = (f) => row.querySelector(`[data-f="${f}"]`)?.value?.trim() ?? "";
+      try {
+        await api.aiSetHosted(k, { base_url: v("base_url"), model: v("model"), voice: v("voice"), languages: v("languages").split(",").map((x) => x.trim()).filter(Boolean), usd_per_unit: +v("usd_per_unit") || 0, licence: v("licence") });
+        if (v("key")) await api.aiSetKey(k, v("key"));
+        toast("Saved", "ok"); renderFilms();
+      } catch (e) { toast(String(e), "err"); }
+    }));
     $("#fstart", box).onclick = async () => { try { filmRun = await api.filmStart($("#fidea", box).value, $("#flang", box).value || "en", +$("#fshots", box).value || 3); renderFilms(); } catch (e) { toast(String(e), "err"); } };
     $("#fok", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, true); renderFilms(); });
     $("#fno", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, false); renderFilms(); });

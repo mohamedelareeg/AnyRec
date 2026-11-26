@@ -162,7 +162,23 @@ pub fn assemble(p: &Plan) -> Result<Report, String> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Qa { pub seconds: f64, pub has_video: bool, pub has_audio: bool, pub lufs: Option<f64>, pub true_peak: Option<f64>, pub black_segments: usize, pub freeze_segments: usize, pub silence_segments: usize, pub issues: Vec<String> }
+pub struct Qa { pub seconds: f64, pub has_video: bool, pub has_audio: bool, pub lufs: Option<f64>, pub true_peak: Option<f64>, pub black_segments: usize, pub freeze_segments: usize, pub silence_segments: usize, pub issues: Vec<String>, pub defects: Vec<(String, f64, f64)> }
+
+/// (kind, start, end) of every black / frozen video segment found in FFmpeg's detector output.
+fn defect_spans(t: &str, total: f64) -> Vec<(String, f64, f64)> {
+    let grab = |line: &str, key: &str| line.split(key).nth(1).and_then(|x| x.trim_start_matches(|c: char| c == ':' || c == ' ').split_whitespace().next()).and_then(|v| v.parse::<f64>().ok());
+    let mut out = vec![];
+    let (mut bs, mut fs): (Option<f64>, Option<f64>) = (None, None);
+    for line in t.lines() {
+        if let Some(v) = grab(line, "black_start") { bs = Some(v); }
+        if let (Some(b), Some(e)) = (bs, grab(line, "black_end")) { out.push(("black".to_string(), b, e)); bs = None; }
+        if let Some(v) = grab(line, "freeze_start") { fs = Some(v); }
+        if let (Some(b), Some(e)) = (fs, grab(line, "freeze_end")) { out.push(("freeze".to_string(), b, e)); fs = None; }
+    }
+    if let Some(b) = bs { out.push(("black".into(), b, total)); }
+    if let Some(b) = fs { out.push(("freeze".into(), b, total)); }
+    out
+}
 
 /// Automated checks with numeric thresholds (decode, black frames, freezes, loudness, clipping, long silences).
 pub fn qa(path: &Path, expected_seconds: f64, target_lufs: f64) -> Result<Qa, String> {
@@ -174,7 +190,8 @@ pub fn qa(path: &Path, expected_seconds: f64, target_lufs: f64) -> Result<Qa, St
     let summary = t.rfind("Summary:").map(|i| &t[i..]).unwrap_or("");
     let num = |key: &str| summary.split(key).nth(1).and_then(|s| s.split_whitespace().next()).and_then(|v| v.parse::<f64>().ok());
     let (lufs, tp) = (num("I:"), num("Peak:"));
-    let mut q = Qa { seconds: pr.duration, has_video: pr.width > 0, has_audio: pr.has_audio, lufs, true_peak: tp, black_segments: count("black_start"), freeze_segments: count("freeze_start"), silence_segments: count("silence_start"), issues: vec![] };
+    let mut q = Qa { seconds: pr.duration, has_video: pr.width > 0, has_audio: pr.has_audio, lufs, true_peak: tp, black_segments: count("black_start"), freeze_segments: count("freeze_start"), silence_segments: count("silence_start"), issues: vec![], defects: vec![] };
+    q.defects = defect_spans(&t, pr.duration);
     if !q.has_video { q.issues.push("no video stream".into()); }
     if (q.seconds - expected_seconds).abs() > 0.5 { q.issues.push(format!("duration {:.2}s differs from the plan ({expected_seconds:.2}s)", q.seconds)); }
     if q.has_audio {

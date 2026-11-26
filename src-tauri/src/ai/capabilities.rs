@@ -36,13 +36,19 @@ pub struct Providers {
 
 impl Providers {
     /// What this PC can do today: Claude when a key is stored, Windows speech synthesis always. Image/video/music need a hosted provider.
-    pub fn detect() -> Providers {
+    pub fn detect() -> Providers { Providers::detect_with(&super::core().db) }
+    pub fn detect_with(db: &super::db::Db) -> Providers {
+        use super::{hosted::Hosted, router};
+        use std::time::Duration;
         let llm = ClaudeLlm::new("claude-sonnet-5-5");
-        Providers {
-            llm: if llm.health().is_ok() { Some(Arc::new(llm)) } else { None },
-            tts: Some(Arc::new(super::tts_sapi::SapiTts)),
-            ..Default::default()
-        }
+        let mut p = Providers { llm: if llm.health().is_ok() { Some(Arc::new(llm)) } else { None }, ..Default::default() };
+        if let Some(h) = Hosted::from_store(db, "image") { p.image = Some(Arc::new(router::ImageChain::new(vec![Arc::new(h)], 3, Duration::from_secs(60)))); }
+        // narration: a configured hosted voice first (it may speak more languages), the offline Windows voices as the fallback
+        let mut tts: Vec<Arc<dyn Tts>> = vec![];
+        if let Some(h) = Hosted::from_store(db, "tts") { tts.push(Arc::new(h)); }
+        tts.push(Arc::new(super::tts_sapi::SapiTts));
+        p.tts = Some(Arc::new(router::TtsChain::new(tts, 3, Duration::from_secs(60))));
+        p
     }
     pub fn llm(&self) -> Result<&Arc<dyn Llm>, ProviderError> { self.llm.as_ref().ok_or_else(|| unavailable("language-model", "Add an Anthropic API key in Settings > AI control.")) }
     pub fn image(&self) -> Result<&Arc<dyn ImageGen>, ProviderError> { self.image.as_ref().ok_or_else(|| unavailable("image", "No image generator is connected yet (needs a hosted provider or a local worker).")) }
