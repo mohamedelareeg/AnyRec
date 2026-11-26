@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 1: capability registry (26 Nov 2026)
+- `ai/registry.rs`: manifests (A1) in the database, validation, built-ins generated from the tool registry (24 entries, index about 570 tokens), availability with a fix per missing need, JSON import (quarantined, untrusted, re-quarantined on change) and export, audited changes.
+- Switching off is enforced for tools, the chat agent, both automations and the MCP server. Providers have no switch. The agent can search capabilities but cannot change them.
+- Search is keyword plus trigram similarity (English and Arabic words). Not done: embeddings, YAML manifest files, lazy loading of tool schemas in the agent, signature checking, evals.
+- A30 checklist: `COVERAGE.md` (148 items), counted by `scripts/coverage.mjs`.
+
 ## A0 audit (26 Nov 2026)
 Audit in `IMPLEMENTATION_AUDIT.md`, gaps in `GAP_REGISTER.md`, next-platform analysis in `AGENT_PLATFORM.md` (awaiting approval). Fixed: command injection when opening links, program launch through "open folder", missing content security policy, path and file-type checks, approval replay, emergency stop persistence, resume of interrupted films. `scripts/gapscan.mjs` now runs first in smoke and CI.
 

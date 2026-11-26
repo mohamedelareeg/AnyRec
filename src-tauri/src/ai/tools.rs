@@ -85,6 +85,12 @@ pub fn call(core: &Core, actor: &str, name: &str, args: &Value, approval_id: Opt
         audit(core, actor, name, args, tool.side_effect, "invalid", &e, 0.0);
         return CallResult::Error(e);
     }
+    // a capability the user switched off does not run, whoever asks
+    if let Some(state) = super::registry::blocked(&core.db, &format!("tool.{name}")) {
+        let why = format!("the capability tool.{name} is {state}; the user can enable it in Settings > Capabilities");
+        audit(core, actor, name, args, tool.side_effect, "deny", &why, 0.0);
+        return CallResult::Denied(why);
+    }
     // idempotency: the same key returns the first result instead of acting twice
     let idem = args.get("idempotency_key").and_then(|k| k.as_str()).map(|k| format!("idem:{name}:{k}"));
     if let Some(k) = &idem { if let Some(prev) = core.db.kv_get(k) { if let Ok(v) = serde_json::from_str(&prev) { return CallResult::Ok(v); } } }

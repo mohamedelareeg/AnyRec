@@ -13,6 +13,7 @@ pub mod db;
 pub mod ledger;
 pub mod perm;
 pub mod provider;
+pub mod registry;
 pub mod router;
 pub mod secrets;
 pub mod social;
@@ -63,6 +64,7 @@ pub fn core() -> &'static Core {
     CORE.get_or_init(|| {
         let c = Core::open(&crate::util::data_dir()).expect("could not open the AnyRec state database");
         crate::ai_tools::register(&c);
+        if let Err(e) = crate::ai_capabilities::register_builtins(&c) { eprintln!("capability registry: {e}"); }
         if c.db.kv_get("estop").as_deref() == Some("1") { perm::emergency_stop(true); }
         let deps = Arc::new(film::Deps { db: c.db.clone(), assets: assets::AssetStore::new(c.db.clone(), &crate::util::data_dir().join("ai-assets")), providers: Box::new(capabilities::Providers::detect), out_dir: crate::util::media_dir().join("Films") });
         film::register(&c.engine, deps);

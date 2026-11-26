@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 pub fn register(core: &Core) {
+    crate::ai_capabilities::register_tools(core);
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
     core.tools.register(Tool::new(
@@ -180,7 +181,7 @@ fn film_drive(run: String) {
 /// Pick up films whose process disappeared part-way (app closed or crashed). Finished steps are not repeated.
 fn resume_orphans() {
     let c = ai::core();
-    if c.stopped() { return; }
+    if c.stopped() || ai::registry::blocked(&c.db, "automation.film-pipeline").is_some() { return; }
     for run in c.engine.orphaned(ai::db::now(), 30) { film_drive(run); }
 }
 
@@ -191,6 +192,7 @@ pub fn film_start(idea: String, language: Option<String>, shots: Option<u32>, bi
     let c = ai::core();
     if c.policy().mode == perm::Mode::Assistant { return Err("Assistant mode is read-only: switch to Approval mode to create films.".into()); }
     if perm::is_stopped() { return Err("emergency stop is active".into()); }
+    ai::registry::require(&c.db, "automation.film-pipeline")?;
     if script.is_none() && idea.trim().is_empty() { return Err("write an idea first".into()); }
     let count = script.as_ref().and_then(|s| s["shots"].as_array().map(|a| a.len() as u32)).unwrap_or_else(|| shots.unwrap_or(3).clamp(1, 12));
     let mut input = ai::film::input_with_bible(idea.trim(), &language.unwrap_or_else(|| "en".into()), count, bible.unwrap_or(json!({})));
@@ -285,6 +287,7 @@ pub fn start_scheduler() {
         std::thread::sleep(std::time::Duration::from_secs(30));
         let c = ai::core();
         resume_orphans();
+        if ai::registry::blocked(&c.db, "automation.publishing-scheduler").is_some() { continue; }
         let _ = ai::social::tick(&c.db, &c.policy(), ai::db::now(), &std::collections::HashMap::new());
     });
 }
@@ -305,6 +308,7 @@ pub fn agent_stop(id: String) { ai::agent::stop(&id) }
 pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files: Vec<String>, model: String, effort: String) -> Result<String, String> {
     use tauri::Emitter;
     if !ai::agent::MODELS.contains(&model.as_str()) { return Err("unknown model".into()); }
+    ai::registry::require(&ai::core().db, "agent.producer")?;
     if !["low", "medium", "high"].contains(&effort.as_str()) { return Err("unknown effort".into()); }
     if text.trim().is_empty() && files.is_empty() { return Err("write a message first".into()); }
     for f in &files { if !std::path::Path::new(f).is_file() { return Err(format!("file not found: {f}")); } }

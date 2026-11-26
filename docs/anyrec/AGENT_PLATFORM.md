@@ -1,6 +1,6 @@
 # Agent platform (v4 prompt): gap analysis and slice plan - 26 Nov 2026
 
-Status: **awaiting approval.** No new platform feature has been built.
+Status: **slice 1 built** (capability registry, index, A30 checklist in `COVERAGE.md`). The table below was written before it; `COVERAGE.md` is current. Next: slice 2, the task model.
 
 ## Dependency check
 The prompt assumes the *Intelligence System Prompt* was run first (LLM gateway, several providers with your own keys, token metering, Brief Builder). The code has one LLM provider (Anthropic) and a cost ledger: **no gateway, model registry or Brief Builder.** The standards the prompt names have not been checked against their specifications.

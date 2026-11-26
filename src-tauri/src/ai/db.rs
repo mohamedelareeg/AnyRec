@@ -49,6 +49,8 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // v2: social posting
     super::social::MIGRATION,
+    // v3: capability registry
+    super::registry::MIGRATION,
 ];
 
 impl Db {

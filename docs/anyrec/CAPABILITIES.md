@@ -85,3 +85,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Web view hardening (policy, folder-only open, shell-free links, text-file allow-list, path checks) | IMPLEMENTED+VERIFIED in a packaged debug build | `safety::tests` (3), `scripts/t_walk.js` |
 | One approval = one execution; stored emergency stop | IMPLEMENTED+VERIFIED (unit) | `ai::tools::tests` |
 | Resume of films interrupted by app exit | IMPLEMENTED-UNVERIFIED (lease logic unit-tested; no live restart test) | `only_runs_without_a_fresh_lease_are_orphaned` |
+| Capability registry, index, availability, on/off, manifest import/export | IMPLEMENTED+VERIFIED (keyword + trigram search; no embeddings, signatures or runtimes for imports) | `ai::registry::tests`, `ai_capabilities::tests`, `scripts/t_caps.js` |
+
+The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

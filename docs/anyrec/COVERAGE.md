@@ -1,0 +1,183 @@
+# A30 master coverage checklist
+
+Every line has a status. `VERIFIED` means a test or an app check exists; the note limits what it covers. Generated 26 Nov 2026; counted by `scripts/coverage.mjs`.
+
+## Production
+| Item | Status | Note |
+|---|---|---|
+| idea to treatment | PLANNED |  |
+| idea to screenplay and shot list | IMPLEMENTED-UNVERIFIED | Claude, contract-tested only |
+| dialogue (several speakers) | PLANNED |  |
+| scene and shot breakdown | IMPLEMENTED-UNVERIFIED | same planning step |
+| storyboard review and approval | IMPLEMENTED+VERIFIED | stills shown after production; script approval before |
+| character bible | IMPLEMENTED+VERIFIED | prompt injection and cache keys, test image double |
+| character reference images | PLANNED |  |
+| location bible | IMPLEMENTED+VERIFIED | text descriptions only |
+| style guide | PLANNED | one style string per film |
+| text-to-video | STUBBED | CapabilityUnavailable |
+| image-to-video | STUBBED | CapabilityUnavailable |
+| video-to-video | PLANNED |  |
+| joint audio-video generation | PLANNED |  |
+| image generation | IMPLEMENTED-UNVERIFIED | hosted adapter, mock server only |
+| image editing (AI) | PLANNED |  |
+| avatars and lip-sync | PLANNED |  |
+| upscaling and interpolation | PLANNED |  |
+| background generation or removal (AI) | PLANNED | chroma key exists in Studio |
+| multilingual TTS | IMPLEMENTED-UNVERIFIED | English Windows voice verified; other languages need a service |
+| TTS emotion control | PLANNED |  |
+| consented voice cloning | PLANNED |  |
+| music generation | STUBBED | own music file supported |
+| SFX and ambience generation | PLANNED |  |
+| audio cleanup | IMPLEMENTED-UNVERIFIED | Studio voice filter |
+| audio source separation | PLANNED |  |
+| mixing, ducking and loudness | IMPLEMENTED+VERIFIED | film assembly |
+| ASR subtitles | IMPLEMENTED+VERIFIED | English, offline |
+| subtitle translation | PLANNED |  |
+| RTL titles | PLANNED | not checked |
+| AI montage from footage analysis | PLANNED | detector-based cuts only |
+| footage analysis and cut list | IMPLEMENTED+VERIFIED | detectors, synthetic footage |
+| timeline multi-track editing | IMPLEMENTED+VERIFIED |  |
+| transitions, effects and colour | IMPLEMENTED+VERIFIED |  |
+| aspect, resolution and frame rate | IMPLEMENTED+VERIFIED |  |
+| preview and final render | IMPLEMENTED+VERIFIED |  |
+| segmented long-form production | PLANNED |  |
+| NLE export (OTIO) | PLANNED |  |
+| QA: black, freeze, silence, loudness, duration, integrity | IMPLEMENTED+VERIFIED |  |
+| QA: visual quality and continuity | PLANNED |  |
+| QA: identity and sync | PLANNED |  |
+| targeted regeneration | IMPLEMENTED+VERIFIED | test image double |
+| C2PA or watermark | PLANNED |  |
+| AI disclosure flags | IMPLEMENTED+VERIFIED | metadata and sidecar |
+| licence ledger | IMPLEMENTED-UNVERIFIED | recorded per asset |
+
+## Intelligence
+| Item | Status | Note |
+|---|---|---|
+| any-language intent understanding | PLANNED | depends on the model; not tested |
+| Intent Graph | PLANNED |  |
+| feasibility check | PLANNED | missing capabilities are refused |
+| Brief Builder | PLANNED |  |
+| creative directions | PLANNED |  |
+| candidate plans | PLANNED |  |
+| probes | PLANNED |  |
+| replanning | PLANNED |  |
+| confidence scores | PLANNED |  |
+| world model and situation digest | PLANNED |  |
+| explainability (Why?) | PLANNED | audit reasons exist |
+
+## LLM layer
+| Item | Status | Note |
+|---|---|---|
+| Anthropic gateway | IMPLEMENTED-UNVERIFIED | never called live |
+| OpenAI-compatible, Gemini, Bedrock, custom and local LLMs | PLANNED |  |
+| BYOK with validation and discovery | PLANNED | keys stored; no discovery |
+| model registry and versioned prices | PLANNED | user-entered prices |
+| routing policies | PLANNED |  |
+| fallbacks and circuit breakers | IMPLEMENTED+VERIFIED | media providers; agent uses server-side fallback |
+| streaming and tools | IMPLEMENTED-UNVERIFIED | mock protocol only |
+| JSON output, vision and embeddings | PLANNED |  |
+| pre-request cost estimates | IMPLEMENTED-UNVERIFIED | llm.complete only |
+| post-request actuals and usage ledger | IMPLEMENTED+VERIFIED |  |
+| dashboards | PLANNED |  |
+| budgets and caps | IMPLEMENTED+VERIFIED | ineffective for unpriced models (GAP-016) |
+| token minimisation techniques | PLANNED |  |
+| prompt caching layout | IMPLEMENTED-UNVERIFIED |  |
+| batch APIs | PLANNED |  |
+| response cache | PLANNED | asset cache covers media |
+| router learning | PLANNED |  |
+
+## Agent platform
+| Item | Status | Note |
+|---|---|---|
+| capability registry and index | IMPLEMENTED+VERIFIED | keyword and trigram search; no embeddings |
+| MCP server: tools | IMPLEMENTED+VERIFIED | protocol level; no third-party client |
+| MCP server: resources and prompts | PLANNED |  |
+| MCP Tasks, multi round-trip, Apps | PLANNED |  |
+| MCP OAuth and client metadata | PLANNED |  |
+| MCP host: catalog, OAuth, stdio sandbox | PLANNED |  |
+| MCP host: namespacing, allowlists, poisoning defence, lazy schemas | PLANNED |  |
+| Agent Skills | PLANNED | a skill manifest can be registered, not run |
+| layered rules and AGENTS.md | PLANNED |  |
+| hooks | PLANNED |  |
+| agent manifests | IMPLEMENTED-UNVERIFIED | one built-in manifest |
+| subagents, handoffs, loop guards, agent builder | PLANNED | step limit only |
+| A2A | PLANNED |  |
+| plugins (bundles) | PLANNED | legacy script plugins only |
+| Capabilities hub | PLANNED | Settings list only |
+
+## Automation and tasks
+| Item | Status | Note |
+|---|---|---|
+| task graph, hierarchy and DAG executor | PLANNED | linear durable workflows exist |
+| decomposition | PLANNED |  |
+| stale propagation | IMPLEMENTED+VERIFIED | asset lineage |
+| checklists, definition of done and evidence | PLANNED |  |
+| derived progress, ETA and burn | PLANNED |  |
+| leases, heartbeats and checkpoints | IMPLEMENTED-UNVERIFIED | film runs only |
+| scheduling | PLANNED | publishing scheduler only |
+| human tasks and inbox | PLANNED |  |
+| task views | PLANNED |  |
+| natural-language task control | PLANNED |  |
+| templates, recurring tasks, SLAs, escalation | PLANNED |  |
+| automation engine | PLANNED |  |
+| goals, goal loop and experiments | PLANNED |  |
+| Ops agent, runbooks and incidents | PLANNED | one targeted film repair |
+| gap detection and self-authoring | PLANNED |  |
+| learning loops | PLANNED |  |
+| proactive suggestions and idle preparation | PLANNED |  |
+| self-change governance | PLANNED | agent cannot change policy or capabilities |
+
+## Social
+| Item | Status | Note |
+|---|---|---|
+| OAuth accounts | PLANNED |  |
+| token vault, refresh and expiry | PLANNED |  |
+| quota and rate-limit ledgers | PLANNED | daily post limit only |
+| YouTube adapter | PLANNED |  |
+| TikTok adapter | PLANNED |  |
+| Facebook and Instagram adapters | PLANNED |  |
+| X, LinkedIn, Pinterest, Reddit and Threads adapters | PLANNED |  |
+| repurposing and smart reframe | PLANNED |  |
+| per-platform metadata and thumbnails | PLANNED |  |
+| calendar and campaigns | IMPLEMENTED+VERIFIED | publisher double |
+| publish status and safe retries | IMPLEMENTED+VERIFIED | publisher double |
+| analytics dashboard and AI reports | PLANNED | metrics store only |
+| Social Media Manager agent | PLANNED |  |
+
+## Notifications
+| Item | Status | Note |
+|---|---|---|
+| event taxonomy and priorities | PLANNED |  |
+| in-app notification centre | PLANNED | toasts only |
+| web and mobile push | PLANNED |  |
+| email, Telegram, WhatsApp | PLANNED |  |
+| Slack, Discord, Teams, SMS, webhooks | PLANNED |  |
+| preferences, quiet hours and digests | PLANNED |  |
+| dedupe, escalation and receipts | PLANNED |  |
+| secure actionable links | PLANNED |  |
+| localised templates and learned timing | PLANNED |  |
+
+## Platform
+| Item | Status | Note |
+|---|---|---|
+| permission engine and autonomy levels | IMPLEMENTED+VERIFIED |  |
+| spend caps | IMPLEMENTED+VERIFIED | see GAP-016 |
+| emergency stop | IMPLEMENTED+VERIFIED |  |
+| role-based access and tenant isolation | PLANNED | single-user desktop app |
+| audit log | IMPLEMENTED+VERIFIED |  |
+| secrets vault | IMPLEMENTED+VERIFIED |  |
+| prompt-injection defence | IMPLEMENTED-UNVERIFIED | quarantine and attachment limits only |
+| sandboxing | PLANNED |  |
+| supply-chain checks | IMPLEMENTED-UNVERIFIED | manifest hash and quarantine; npm audit |
+| OpenTelemetry tracing | PLANNED |  |
+| run inspector and replay | PLANNED |  |
+| eval harness and CI gates | PLANNED | CI never run |
+| user feedback | PLANNED |  |
+| knowledge base and memory UI | PLANNED |  |
+| prompt registry | PLANNED |  |
+| context budget manager | PLANNED |  |
+| RTL and translated UI | IMPLEMENTED-UNVERIFIED | new views unreviewed |
+| accessibility | PLANNED |  |
+| backups and data export | PLANNED |  |
+| data deletion (GDPR) | PLANNED | app data can be cleared |
+| EU AI Act Art. 50 compliance | PLANNED | disclosure flag only; not assessed |

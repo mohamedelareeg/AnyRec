@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -147,6 +147,8 @@ export async function renderSettings(el) {
       ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
     films: () => `<h2>AI films (preview)</h2><p class="sd">Idea → script and shot list → your approval → images, narration, music → one MP4 with subtitles and a quality report. A capability that is not connected stops the film with a clear message; nothing is faked.</p><div id="films"><div class="mut">Loading…</div></div>`,
     social: () => `<h2>Publishing (preview)</h2><p class="sd">A content calendar with a scheduler, per-platform daily limits, approval before anything is posted, and an AI-generated flag on every post. No platform account is connected yet: due posts stop with a clear "not connected" message. Metrics appear only when a platform reports them.</p><div id="social"><div class="mut">Loading…</div></div>`,
+    caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
+      <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
     about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
       <div class="copyr"><b>© 2026 Mohamed El Sayed. All rights reserved.</b><span>Developer: Mohamed El Sayed · <button class="btn sm ghost" data-url="https://github.com/mohamedelareeg">github.com/mohamedelareeg</button></span><span>AnyRec and its design, source code, icons and documentation are the property of Mohamed El Sayed. You may use this application for your own recordings; copying, redistribution or resale of the application or its parts requires written permission.</span></div>
@@ -184,6 +186,7 @@ export async function renderSettings(el) {
     if (q) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
     wire();
     if (sec === "aicore" && !q) renderAi();
+    if (sec === "caps" && !q) bindCaps();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
   };
@@ -255,6 +258,29 @@ export async function renderSettings(el) {
         toast("Added", "ok"); renderSocial();
       } catch (e) { toast(String(e), "err"); }
     };
+  }
+  let capQuery = "", capTimer = null;
+  function bindCaps() {
+    const input = $("#capq", el); if (!input) return;
+    input.oninput = () => { capQuery = input.value; clearTimeout(capTimer); capTimer = setTimeout(renderCaps, 250); };
+    $("#capimp", el).onclick = async () => { try { const f = await api.pickFile([{ name: "Capability manifest", extensions: ["json"] }]); if (!f) return; const r = await api.capImport(typeof f === "string" ? f : f.path); toast(r.note || "Already installed", "ok"); renderCaps(); } catch (e) { toast(String(e), "err"); } };
+    renderCaps();
+  }
+  async function renderCaps() {
+    const asked = capQuery, d = await api.capList(asked); const box = $("#caps", el); if (!box || asked !== capQuery) return;
+    $("#capinfo", el).textContent = `${d.items.length} shown · index about ${d.indexTokens} tokens`;
+    const row = (c) => { const m = c.manifest, state = c.status !== "enabled" ? c.status : c.available ? "ready" : "unavailable";
+      return `<div class="capr ${state}" data-cap="${esc(m.id)}"><div class="grow"><b dir="ltr">${esc(m.id)}</b> <span class="capst">${esc(state)}</span><div dir="auto">${esc(m.description)}</div>
+        ${c.note ? `<small>${esc(c.note)}</small>` : ""}${c.status === "enabled" ? c.missing.map((x) => `<small>Needs ${esc(x.need)}: ${esc(x.fix)}</small>`).join("") : ""}
+        <small class="mut">${esc(m.version)} · ${esc(m.trust)} · ${esc((m.side_effects || []).join(", ") || "no side effects")}</small></div>
+        <button class="btn sm" data-exp>Export</button>${c.source === "imported" ? '<button class="btn sm" data-del>Remove</button>' : ""}${m.kind === "provider" && c.source === "builtin" ? "" : `<button class="btn sm ${c.status === "enabled" ? "" : "pri"}" data-on="${c.status === "enabled" ? "" : "1"}">${c.status === "enabled" ? "Disable" : "Enable"}</button>`}</div>`; };
+    box.innerHTML = d.items.length ? d.items.map(row).join("") : '<div class="mut">No capability matches.</div>';
+    $$("[data-cap]", box).forEach((r) => {
+      const id = r.dataset.cap, run = async (f) => { try { await f(); renderCaps(); } catch (e) { toast(String(e), "err"); } };
+      const sw = r.querySelector("[data-on]"); if (sw) sw.onclick = () => { const on = !!sw.dataset.on; run(() => api.capEnable(id, on)); };
+      r.querySelector("[data-exp]").onclick = () => run(async () => toast(`Saved ${await api.capExport(id)}`, "ok"));
+      r.querySelector("[data-del]")?.addEventListener("click", () => run(async () => { if (await confirmDialog("Remove capability?", id, "Remove")) await api.capRemove(id); }));
+    });
   }
   let filmRun = null, filmTimer = null;
   // the "own script and media" form survives re-renders of the panel

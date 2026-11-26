@@ -17,11 +17,14 @@ fn text(t: String, is_error: bool) -> Value { json!({"content": [{"type": "text"
 pub fn handle(core: &Core, req: &Value) -> Option<Value> {
     let id = req.get("id")?.clone();
     let method = req["method"].as_str().unwrap_or("");
+    if matches!(method, "tools/list" | "tools/call") {
+        if let Err(why) = super::registry::require(&core.db, "mcp.anyrec") { return Some(err(&id, -32000, &why)); }
+    }
     Some(match method {
         "initialize" => ok(&id, json!({"protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL), "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "anyrec", "version": env!("CARGO_PKG_VERSION")}, "instructions": "AnyRec tools. Calls that spend money, publish or delete may need the user's approval inside the AnyRec app."})),
         "ping" => ok(&id, json!({})),
         "tools/list" => {
-            let list: Vec<Value> = core.tools.describe().into_iter().map(|t| json!({"name": t["name"], "description": format!("[{}] {}", se(&t), t["description"].as_str().unwrap_or("")), "inputSchema": t["inputSchema"], "annotations": {"readOnlyHint": se(&t).eq_ignore_ascii_case("read"), "destructiveHint": se(&t).eq_ignore_ascii_case("destructive")}})).collect();
+            let list: Vec<Value> = core.tools.describe().into_iter().filter(|t| super::registry::blocked(&core.db, &format!("tool.{}", t["name"].as_str().unwrap_or(""))).is_none()).map(|t| json!({"name": t["name"], "description": format!("[{}] {}", se(&t), t["description"].as_str().unwrap_or("")), "inputSchema": t["inputSchema"], "annotations": {"readOnlyHint": se(&t).eq_ignore_ascii_case("read"), "destructiveHint": se(&t).eq_ignore_ascii_case("destructive")}})).collect();
             ok(&id, json!({"tools": list}))
         }
         "tools/call" => {
@@ -98,6 +101,15 @@ mod tests {
         assert!(again["result"]["isError"].as_bool().unwrap(), "{again}");
         c.engine.approve(&aid, true).unwrap(); // what the user's click in the app does
         assert_eq!(rpc(&c, "tools/call", json!({"name": "spend.thing", "_meta": {"approvalId": aid}}))["result"]["isError"], false);
+    }
+
+    #[test]
+    fn a_disabled_mcp_server_serves_no_tools() {
+        let c = core();
+        let m = crate::ai::registry::Manifest { id: "mcp.anyrec".into(), kind: "mcp_server".into(), version: "1.0.0".into(), scope: "builtin".into(), description: "x".into(), ..Default::default() };
+        crate::ai::registry::sync_builtins(&c.db, &[m]).unwrap();
+        crate::ai::registry::set_enabled(&c.db, "user", "mcp.anyrec", false).unwrap();
+        for method in ["tools/list", "tools/call"] { assert_eq!(rpc(&c, method, json!({"name": "echo", "arguments": {"t": "x"}}))["error"]["code"], -32000); }
     }
 
     #[test]
