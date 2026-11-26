@@ -297,4 +297,6 @@ export const AR_AI = {
   "Close tab": "إغلاق التبويب",
   "Find and replace (Ctrl+F)": "بحث واستبدال (Ctrl+F)",
   "Ask the agent about the selected lines": "اسأل المساعد عن الأسطر المحددة",
+  "Loading…": "جارٍ التحميل…",
+  "Checking…": "جارٍ الفحص…",
 };

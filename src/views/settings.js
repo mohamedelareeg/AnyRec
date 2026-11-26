@@ -23,16 +23,30 @@ export function applyAccent(c) {
 
 let fxT;
 const fx_reload = () => { clearTimeout(fxT); fxT = setTimeout(() => api.emit?.("fx-reload", {}), 500); };
+// What Settings reads from the PC. Listing audio devices takes a moment, so the page never waits for it:
+// it shows the last answer at once and refreshes it behind.
+let probed = null, encKnown; // testing the video encoders takes seconds, so it reports on its own
+const NEEDS_PROBE = new Set(["check", "rec", "audio", "ai", "store", "about"]);
+async function probe() {
+  const [items, stt, ins, outs, disk, cams, info] = await Promise.all([
+    api.list().catch(() => []), api.whisperStatus().catch(() => false), api.audioInputs().catch(() => []), api.audioOutputs().catch(() => []), api.diskFree().catch(() => null),
+    (navigator.mediaDevices?.enumerateDevices?.() ?? Promise.resolve([])).then((d) => d.filter((x) => x.kind === "videoinput").length).catch(() => null),
+    api.appInfo().catch(() => ({})),
+  ]);
+  return { items, stt, enc: encKnown, ins, outs, disk, cams, info };
+}
 export async function renderSettings(el) {
-  const items = await api.list();
-  const [stt, enc, ins, outs, disk] = await Promise.all([api.whisperStatus().catch(() => false), (encCache ??= api.detectEncoders().catch(() => [])), api.audioInputs().catch(() => []), api.audioOutputs().catch(() => []), api.diskFree().catch(() => null)]);
+  let items, stt, enc, ins, outs, disk, camCount, info, env, bytes, encs;
+  const apply = (p) => {
+    ({ items = [], stt = false, enc, ins = [], outs = [], disk, info = {} } = p ?? {});
+    camCount = p?.cams ?? undefined;
+    env = p ? { whisper: !!stt, freeBytes: typeof disk === "number" ? disk : undefined, micCount: Array.isArray(ins) ? ins.length : undefined, cameraCount: camCount, encoders: Array.isArray(enc) ? enc : undefined } : {};
+    bytes = items.reduce((a, m) => a + m.sizeBytes, 0);
+    encs = ["cpu", ...(Array.isArray(enc) ? enc.map((x) => (typeof x === "string" ? x : x.id ?? x.name)).filter((x) => x && x !== "cpu") : [])];
+  };
+  apply(probed);
   ensureProfiles(settings);
-  const camCount = await (navigator.mediaDevices?.enumerateDevices?.() ?? Promise.resolve([])).then((d) => d.filter((x) => x.kind === "videoinput").length).catch(() => undefined);
-  const env = { whisper: !!stt, freeBytes: typeof disk === "number" ? disk : undefined, micCount: Array.isArray(ins) ? ins.length : undefined, cameraCount: camCount, encoders: Array.isArray(enc) ? enc : undefined };
   function configIssuesNow() { return configIssues(settings, env); }
-  const info = await api.appInfo().catch(() => ({}));
-  const bytes = items.reduce((a, m) => a + m.sizeBytes, 0);
-  const encs = ["cpu", ...(Array.isArray(enc) ? enc.map((x) => (typeof x === "string" ? x : x.id ?? x.name)).filter((x) => x && x !== "cpu") : [])];
   const encName = { cpu: "CPU (x264) — most compatible", nvenc: "NVIDIA NVENC", qsv: "Intel Quick Sync", amf: "AMD AMF" };
   let sec = sessionStorage.getItem("setsec") || "check", query = "";
   const cam = () => (settings.camera ??= {});
@@ -59,7 +73,7 @@ export async function renderSettings(el) {
       ${row("Quality preset", "Controls file size versus sharpness", sel("quality", QUALITIES, settings.quality))}
       ${row("Frame rate", "60 fps is smoother for games and animations", sel("fps", [[24, "24 fps"], [30, "30 fps"], [60, "60 fps"]], settings.fps))}
       ${row("Output height", "Recorded video is scaled down to this height", sel("scaleH", [[0, "Original"], [2160, "2160p (4K)"], [1440, "1440p"], [1080, "1080p"], [720, "720p"], [480, "480p"]], settings.scaleH))}
-      ${row("Video encoder", encs.length > 1 ? "Hardware encoders found on this PC" : "No hardware encoder detected", sel("encoder", [["auto", "Automatic — best available (recommended)"], ...encs.map((e) => [e, encName[e] ?? e])], settings.encoder ?? "auto"))}
+      ${row("Video encoder", !enc ? "Checking…" : encs.length > 1 ? "Hardware encoders found on this PC" : "No hardware encoder detected", sel("encoder", [["auto", "Automatic — best available (recommended)"], ...(!enc && !["auto", "cpu", undefined].includes(settings.encoder) ? [...encs, settings.encoder] : encs).map((e) => [e, encName[e] ?? e])], settings.encoder ?? "auto"))}
       ${row("Bitrate override", "0 = automatic from the quality preset", rng("bitrateKbps", 0, 40000, 500, settings.bitrateKbps ?? 0, " kbps"))}
       ${row("Keyframe interval", "0 = automatic. Lower values seek faster", rng("gopSec", 0, 10, 1, settings.gopSec ?? 0, " s"))}
       <div class="sg">Behaviour</div>
@@ -106,7 +120,7 @@ export async function renderSettings(el) {
         <div class="sg">Installed components</div>
         ${row("FFmpeg video engine", "Recording, export and Studio rendering", '<span class="pill ok">Ready</span>')}
         ${row("Offline captions (whisper.cpp)", "Speech to text on this PC", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Missing"}</span>`)}
-        ${row("Hardware encoder", encs.length > 1 ? encs.filter((e) => e !== "cpu").map((e) => encName[e] ?? e).join(", ") : "None found — CPU encoding is used", `<span class="pill ${encs.length > 1 ? "ok" : ""}">${encs.length > 1 ? "Available" : "CPU only"}</span>`)}
+        ${row("Hardware encoder", !enc ? "Checking…" : encs.length > 1 ? encs.filter((e) => e !== "cpu").map((e) => encName[e] ?? e).join(", ") : "None found — CPU encoding is used", `<span class="pill ${encs.length > 1 ? "ok" : ""}">${!enc ? "…" : encs.length > 1 ? "Available" : "CPU only"}</span>`)}
         ${row("Microphones", `${ins.length} found`, `<span class="pill ${ins.length ? "ok" : ""}">${ins.length ? "OK" : "None"}</span>`)}
         ${row("Cameras", camCount === undefined ? "Could not check" : `${camCount} found`, `<span class="pill ${camCount ? "ok" : ""}">${camCount ? "OK" : "None"}</span>`)}`;
     },
@@ -192,9 +206,9 @@ export async function renderSettings(el) {
     const q = query.trim().toLowerCase();
     el.innerHTML = `<div class="page-h"><div><h1>Settings</h1><p>Everything about how AnyRec records, looks and stores your work.</p></div><input class="in" id="sq" placeholder="Search settings…" value="${esc(query)}" style="width:260px"></div>
       <div class="sx"><nav class="snav">${SECTIONS.map(([k, n, ic]) => `<button data-sec="${k}" class="${sec === k && !q ? "on" : ""}">${icon(ic, 16)}${n}</button>`).join("")}</nav>
-      <div class="sbody">${q ? SECTIONS.map(([k]) => panels[k]()).join("") : panels[sec]()}</div></div>`;
+      <div class="sbody">${!probed && (q || NEEDS_PROBE.has(sec)) ? '<div class="mut" style="padding:20px">Loading…</div>' : q ? SECTIONS.map(([k]) => panels[k]()).join("") : panels[sec]()}</div></div>`;
     if (q) $$(".srow", el).forEach((r) => (r.hidden = !r.dataset.k.includes(q)));
-    if (q) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
+    if (q && probed) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
     wire();
     if (sec === "aicore" && !q) renderAi();
     if (sec === "caps" && !q) bindCaps();
@@ -210,6 +224,16 @@ export async function renderSettings(el) {
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
+  };
+  const refresh = async () => {
+    // free space drifts all the time, so small changes in it do not count
+    const key = (p) => JSON.stringify(p && { ...p, disk: Math.round(p.disk / 1e9) });
+    const next = await probe(), changed = key(next) !== key(probed);
+    probed = next; apply(next);
+    if (!el.isConnected || !changed || !(query || NEEDS_PROBE.has(sec))) return;
+    const typing = document.activeElement?.id === "sq";
+    draw();
+    if (typing) { const i = $("#sq", el); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   };
   const wire = () => {
     $("#sq", el).oninput = (e) => { query = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#sq", el); i.focus(); i.setSelectionRange(pos, pos); };
@@ -759,4 +783,6 @@ export async function renderSettings(el) {
     $("#goModels", box).onclick = () => $(`[data-sec="models"]`, el)?.click();
   }
   draw();
+  refresh();
+  if (!encKnown) (encCache ??= api.detectEncoders().catch(() => [])).then((v) => { encKnown = v; if (probed) refresh(); });
 }

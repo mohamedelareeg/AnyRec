@@ -348,12 +348,12 @@ fn list_windows() -> Result<Vec<WindowInfo>, String> {
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)] // off the main thread: this takes a moment
 fn list_audio_inputs() -> Vec<String> {
     rec::input_device_names()
 }
 
-#[tauri::command]
+#[tauri::command(async)] // off the main thread: this takes a moment
 fn list_audio_outputs() -> Vec<String> {
     rec::output_device_names()
 }
@@ -510,7 +510,7 @@ const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 pub fn app_info_value() -> serde_json::Value { app_info() }
 
-#[tauri::command]
+#[tauri::command(async)] // off the main thread: this takes a moment
 fn app_info() -> serde_json::Value {
     let exe = std::env::current_exe().ok();
     let dir = exe.as_ref().and_then(|e| e.parent().map(|p| p.to_path_buf()));
