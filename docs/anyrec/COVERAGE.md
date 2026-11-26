@@ -79,7 +79,7 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | pre-request cost estimates | IMPLEMENTED-UNVERIFIED | llm.complete only |
 | post-request actuals and usage ledger | IMPLEMENTED+VERIFIED |  |
 | dashboards | PLANNED |  |
-| budgets and caps | IMPLEMENTED+VERIFIED | ineffective for unpriced models (GAP-016) |
+| budgets and caps | IMPLEMENTED+VERIFIED | unpriced paid calls are refused |
 | token minimisation techniques | PLANNED |  |
 | prompt caching layout | IMPLEMENTED-UNVERIFIED |  |
 | batch APIs | PLANNED |  |
@@ -97,8 +97,8 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | MCP host: catalog, OAuth, stdio sandbox | PLANNED |  |
 | MCP host: namespacing, allowlists, poisoning defence, lazy schemas | PLANNED |  |
 | Agent Skills | PLANNED | a skill manifest can be registered, not run |
-| layered rules and AGENTS.md | PLANNED |  |
-| hooks | PLANNED |  |
+| layered rules and AGENTS.md | IMPLEMENTED+VERIFIED | agent guidance and publishing checks; no natural-language editor card or per-turn selection |
+| hooks | IMPLEMENTED+VERIFIED | five built-in code hooks on four events; no webhook, judge or human hooks, no time limits |
 | agent manifests | IMPLEMENTED-UNVERIFIED | one built-in manifest |
 | subagents, handoffs, loop guards, agent builder | PLANNED | step limit only |
 | A2A | PLANNED |  |
@@ -161,12 +161,12 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | Item | Status | Note |
 |---|---|---|
 | permission engine and autonomy levels | IMPLEMENTED+VERIFIED |  |
-| spend caps | IMPLEMENTED+VERIFIED | see GAP-016 |
+| spend caps | IMPLEMENTED+VERIFIED | unpriced paid calls are refused |
 | emergency stop | IMPLEMENTED+VERIFIED |  |
 | role-based access and tenant isolation | PLANNED | single-user desktop app |
 | audit log | IMPLEMENTED+VERIFIED |  |
 | secrets vault | IMPLEMENTED+VERIFIED |  |
-| prompt-injection defence | IMPLEMENTED-UNVERIFIED | quarantine and attachment limits only |
+| prompt-injection defence | IMPLEMENTED-UNVERIFIED | phrase screen, quarantine, attachment limits; no red-team suite |
 | sandboxing | PLANNED |  |
 | supply-chain checks | IMPLEMENTED-UNVERIFIED | manifest hash and quarantine; npm audit |
 | OpenTelemetry tracing | PLANNED |  |

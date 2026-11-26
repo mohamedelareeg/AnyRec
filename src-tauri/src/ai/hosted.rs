@@ -50,6 +50,9 @@ impl Hosted {
     pub fn with_key(kind: &'static str, cfg: HostedConfig, key: &str) -> Hosted { let k = key.to_string(); Hosted { kind, cfg, key: Box::new(move || Some(Secret::new(k.clone()))) } }
 
     fn post(&self, path: &str, body: &Value) -> Result<ureq::Response, ProviderError> {
+        // a remote service without a price would slip past every spend cap; a server on this PC costs nothing
+        let local = self.cfg.base_url.starts_with("http://127.0.0.1") || self.cfg.base_url.starts_with("http://localhost");
+        if !local && self.cfg.usd_per_unit <= 0.0 { return Err(ProviderError { msg: format!("no price is set for the {} service, so spend caps could not protect you. Enter it in Settings > AI films.", self.kind), retryable: false, status: None }); }
         let key = (self.key)().ok_or(ProviderError { msg: format!("no {} API key configured", self.kind), retryable: false, status: None })?;
         match ureq::post(&format!("{}{path}", self.cfg.base_url.trim_end_matches('/'))).set("authorization", &format!("Bearer {}", key.expose())).timeout(std::time::Duration::from_secs(300)).send_json(body.clone()) {
             Ok(r) => Ok(r),
@@ -152,6 +155,13 @@ mod tests {
     fn unsupported_language_is_an_explicit_capability_error_without_a_network_call() {
         let e = Hosted::with_key("tts", cfg("http://127.0.0.1:1"), "k").synthesize(&TtsReq { text: "مرحبا".into(), language: "ar".into(), voice: None, rate: 0 }).unwrap_err();
         assert!(e.msg.starts_with("CapabilityUnavailable") && !e.retryable);
+    }
+
+    #[test]
+    fn an_unpriced_remote_service_is_never_called() {
+        let mut c = cfg("https://api.example.test"); c.usd_per_unit = 0.0;
+        let e = Hosted::with_key("image", c, "k").generate(&ImageReq::default()).unwrap_err();
+        assert!(e.msg.contains("no price") && !e.retryable);
     }
 
     #[test]

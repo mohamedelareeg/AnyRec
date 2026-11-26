@@ -39,6 +39,7 @@ pub fn schedule(db: &Db, n: &NewPost) -> Result<String, String> {
     if !std::path::Path::new(&n.asset_path).is_file() { return Err(format!("the video file does not exist: {}", n.asset_path)); }
     let privacy = n.privacy.clone().unwrap_or_else(|| "private".into());
     if !["private", "unlisted", "public"].contains(&privacy.as_str()) { return Err("privacy must be private, unlisted or public".into()); }
+    super::hooks::run(db, "publish.pre", &mut json!({"platform": n.platform, "title": n.title.trim(), "caption": n.caption, "scheduled": n.scheduled}))?;
     let id = new_id("post"); let t = now();
     db.with(|c| c.execute("INSERT INTO post(id,platform,account,title,caption,asset_path,privacy,scheduled,state,campaign,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'scheduled',?9,?10,?10)",
         rusqlite::params![id, n.platform, n.account, n.title.trim(), n.caption, n.asset_path, privacy, n.scheduled, n.campaign, t]))?;
@@ -87,6 +88,8 @@ pub fn tick(db: &Db, policy: &Policy, now_ts: i64, pubs: &HashMap<String, Arc<dy
             _ => {}
         }
         if published_today(db, &p.platform, now_ts) >= daily_limit(db, &p.platform) { let why = format!("daily limit of {} posts for {} reached", daily_limit(db, &p.platform), p.platform); let _ = db.with(|c| c.execute("UPDATE post SET next_try=?2, error=?3 WHERE id=?1", rusqlite::params![p.id, (now_ts.div_euclid(86400) + 1) * 86400, why])); ev.push(Event::Postponed(p.id.clone(), why)); continue; }
+        // rules may have changed since the post was scheduled
+        if let Err(why) = super::hooks::run(db, "publish.pre", &mut json!({"platform": p.platform, "title": p.title, "caption": p.caption, "scheduled": p.scheduled})) { set(db, &p.id, "failed", Some(&why), None); ev.push(Event::Failed(p.id.clone(), why)); continue; }
         let Some(publisher) = pubs.get(&p.platform) else { let why = format!("CapabilityUnavailable: no {} publisher is connected (needs a registered app and account authorisation).", p.platform); set(db, &p.id, "failed", Some(&why), None); ev.push(Event::Failed(p.id.clone(), why)); continue; };
         match publisher.publish(&p) {
             Ok(r) => { set(db, &p.id, "published", None, Some(&json!({"url": r.url, "id": r.external_id}))); ev.push(Event::Published(p.id.clone())); }

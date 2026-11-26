@@ -23,6 +23,8 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("task.create", &["plan work", "new task", "break down", "مهمة جديدة", "خطة"], &[]),
     ("task.claim", &["next task", "take task", "المهمة التالية"], &[]),
     ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
+    ("rule.list", &["rules", "policy", "guidelines", "القواعد"], &[]),
+    ("rule.propose", &["from now on", "always", "never", "new rule", "قاعدة", "دائما"], &[]),
     ("capability.search", &["find capability", "which tool", "بحث"], &[]),
     ("capability.get", &["capability details", "definition", "تفاصيل"], &[]),
 ];
@@ -45,6 +47,11 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out.push(builtin("automation.film-pipeline".into(), "automation", "Durable pipeline from script to approved, assembled and checked film.".into(), &["film", "pipeline", "render", "فيلم"], &["ffmpeg"], &["film.script"], "write"));
     out.push(builtin("automation.publishing-scheduler".into(), "automation", "Checks the publishing calendar every thirty seconds and processes due posts.".into(), &["schedule", "publish", "calendar", "النشر"], &["publisher"], &["social.schedule"], "publish"));
     out.push(builtin("automation.task-runner".into(), "automation", "Runs ready tool tasks in dependency order under the normal permissions.".into(), &["tasks", "run", "queue", "المهام"], &[], &["task.create"], "write"));
+    for h in ai::hooks::HOOKS.iter() {
+        let mut m = builtin(format!("hook.{}", h.id), "hook", h.description.into(), &["hook", h.event], &[], &[], "read");
+        if h.safety { m.permissions = json!({"locked": true}); }
+        out.push(m);
+    }
     out.push(builtin("mcp.anyrec".into(), "mcp_server", "Offers AnyRec tools to outside agents over standard input and output.".into(), &["mcp", "external agent", "integration"], &[], &[], "read"));
     for (id, what, need, words) in [("anthropic", "Claude language model for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
         out.push(builtin(format!("provider.{id}"), "provider", what.into(), &words.split(' ').collect::<Vec<_>>(), &[need], &[], "read"));

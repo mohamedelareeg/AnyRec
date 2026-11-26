@@ -9,7 +9,7 @@ const MODEL_NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5":
 const TOOL_NAMES = {
   "studio.capabilities": "Check what is connected", "film.script": "Prepare the film", "film.start": "Start a film", "film.status": "Check the film", "film.wait": "Wait for the film",
   "media.list": "Look through your library", "media.delete": "Move recordings to the Recycle Bin", "footage.analyze": "Analyse footage", "footage.cut": "Cut footage",
-  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
+  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "rule.list": "Read your rules", "rule.propose": "Suggest a rule", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
 };
 const IDEAS = ["Make a 30-second product intro from the files I attach", "Write a three-shot script about our new feature, then prepare the film", "Find the silent and frozen parts in my latest recording"];
 const FILE_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "aac", "flac", "ogg"];
@@ -125,7 +125,7 @@ export async function renderAgent(el) {
     const b = $("#agSend", el);
     b.classList.toggle("stop", busy); b.title = busy ? "Stop (Esc)" : "Send (Enter)";
     b.innerHTML = busy ? '<i class="ag-sq"></i>' : icon("right", 17);
-    b.disabled = !busy && (!info?.connected || (!input.value.trim() && !files.length));
+    b.disabled = !busy && (!info?.connected || !info.priced.includes($("#agModel", el).value) || (!input.value.trim() && !files.length));
     $("#agCost", el).textContent = session?.tokens ? `${Math.round(session.tokens / 1000)}k tokens${session.usd ? ` · $${session.usd.toFixed(3)}` : ""}` : "";
   }
   function drawFiles() {
@@ -136,14 +136,14 @@ export async function renderAgent(el) {
   function drawBanner() {
     const b = $("#agBanner", el);
     if (!info.connected) b.innerHTML = `<div class="ag-banner"><span>The agent needs your Anthropic API key before it can chat.</span><button class="btn pri sm" data-sec="aicore">Add the key</button><button class="btn sm" data-sec="films">Make a film without AI</button></div>`;
-    else if (!info.priced.includes($("#agModel", el).value)) b.innerHTML = `<div class="ag-banner"><span>No price is set for this model, so costs show as zero and spend caps cannot protect you.</span><button class="btn sm" data-sec="aicore">Set prices</button></div>`;
+    else if (!info.priced.includes($("#agModel", el).value)) b.innerHTML = `<div class="ag-banner"><span>Enter the price of this model to use it. Without a price, spend caps cannot protect you.</span><button class="btn sm" data-sec="aicore">Set prices</button></div>`;
     else if (status?.policy.mode === "assistant") b.innerHTML = `<div class="ag-banner"><span>Read-only mode: the agent can look and advise, but not create or change anything.</span></div>`;
     else b.innerHTML = "";
     $$("[data-sec]", b).forEach((x) => (x.onclick = () => { sessionStorage.setItem("setsec", x.dataset.sec); location.hash = "#/settings"; }));
   }
   async function submit() {
     if (busy) return api.agentStop(chat);
-    const text = input.value.trim(); if (!info.connected || (!text && !files.length)) return;
+    const text = input.value.trim(); if (!info.connected || !info.priced.includes($("#agModel", el).value) || (!text && !files.length)) return;
     const sent = files.slice();
     busy = true; live = null; session ??= { timeline: [] }; syncSend();
     if (!session.timeline.length) drawThread();
@@ -201,7 +201,7 @@ export async function renderAgent(el) {
   $("#agModel", el).innerHTML = info.models.map((m) => `<option value="${m}">${MODEL_NAMES[m] || m}</option>`).join("");
   $("#agModel", el).value = info.models.includes(settings.agentModel) ? settings.agentModel : info.models[0];
   $("#agEffort", el).value = settings.agentEffort || "medium";
-  $("#agModel", el).onchange = (e) => { settings.agentModel = e.target.value; saveSettings("agentModel"); drawBanner(); };
+  $("#agModel", el).onchange = (e) => { settings.agentModel = e.target.value; saveSettings("agentModel"); drawBanner(); syncSend(); };
   $("#agEffort", el).onchange = (e) => { settings.agentEffort = e.target.value; saveSettings("agentEffort"); };
   $("#agMode", el).innerHTML = [["assistant", "Read only"], ["approval", "Ask first"], ["supervised", "Supervised"], ["autonomous", "Autonomous"]].map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
   $("#agMode", el).value = status.policy.mode;

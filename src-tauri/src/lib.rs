@@ -1,6 +1,7 @@
 mod ai;
 mod safety;
 mod ai_capabilities;
+mod ai_rules;
 mod ai_tasks;
 mod ai_tools;
 mod dxgi;
@@ -652,10 +653,20 @@ fn plugins_dir() -> std::path::PathBuf {
 }
 
 #[tauri::command]
-fn list_plugins() -> Vec<serde_json::Value> {
-    std::fs::read_dir(plugins_dir()).into_iter().flatten().flatten().filter(|e| e.path().extension().map(|x| x == "js").unwrap_or(false)).filter_map(|e| {
-        Some(serde_json::json!({ "name": e.file_name().to_string_lossy(), "code": std::fs::read_to_string(e.path()).ok()? }))
-    }).collect()
+fn list_plugins() -> Vec<serde_json::Value> { ai_rules::plugin_state(ai::core(), &plugin_files()) }
+
+fn plugin_files() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = std::fs::read_dir(plugins_dir()).into_iter().flatten().flatten().filter(|e| e.path().extension().map(|x| x == "js").unwrap_or(false))
+        .filter_map(|e| Some((e.file_name().to_string_lossy().to_string(), std::fs::read_to_string(e.path()).ok()?))).collect();
+    v.sort();
+    v
+}
+
+/// The user's switch for one plugin. Enabling pins the file's current content.
+#[tauri::command]
+fn set_plugin(name: String, on: bool) -> Result<(), String> {
+    let (_, code) = plugin_files().into_iter().find(|f| f.0 == name).ok_or("no such plugin")?;
+    ai_rules::plugin_switch(ai::core(), &name, &code, on)
 }
 
 #[tauri::command]
@@ -1036,7 +1047,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            add_marker, ai_tools::ai_status, ai_tools::ai_tools, ai_tools::ai_call, ai_tools::ai_approve, ai_tools::ai_set_policy, ai_tools::ai_audit, ai_tools::ai_cost, ai_tools::ai_estop, ai_tools::ai_set_key, ai_tools::ai_set_price, ai_tools::ai_set_hosted, ai_tools::ai_get_hosted, ai_tools::social_list, ai_tools::social_schedule, ai_tools::social_cancel, ai_tools::social_approve, ai_tools::social_set_limit, ai_tools::social_plan_slots, ai_tools::social_metrics, ai_tasks::task_list, ai_tasks::task_history, ai_tasks::task_create, ai_tasks::task_check, ai_tasks::task_control, ai_tasks::task_decide, ai_capabilities::cap_list, ai_capabilities::cap_enable, ai_capabilities::cap_import, ai_capabilities::cap_remove, ai_capabilities::cap_export, ai_tools::agent_info, ai_tools::agent_sessions, ai_tools::agent_get, ai_tools::agent_delete, ai_tools::agent_stop, ai_tools::agent_send, ai_tools::film_capabilities, ai_tools::film_start, ai_tools::film_status, ai_tools::film_runs, ai_tools::film_decide, ai_tools::film_cancel, perf_live, read_perf, fx_trigger, app_info, open_path, set_autostart, launch_uninstaller, clear_app_data, read_notes, read_cursor, list_monitors, list_windows, list_audio_inputs, list_audio_outputs, set_fx, get_fx, set_keys, open_fx, close_fx, fx_get_rect, import_asset, studio_import, studio_save, studio_load, studio_list, studio_delete, studio_render, strip_path, wave_path, probe_path, whisper_status, disk_free, read_text, transcribe, write_text, open_url, list_recoverable, recover_recording, list_plugins, open_plugins_folder, detect_silence, detect_encoders, capture_preview, take_screenshot, sync_opts, start_recording, rec_status,
+            add_marker, ai_tools::ai_status, ai_tools::ai_tools, ai_tools::ai_call, ai_tools::ai_approve, ai_tools::ai_set_policy, ai_tools::ai_audit, ai_tools::ai_cost, ai_tools::ai_estop, ai_tools::ai_set_key, ai_tools::ai_set_price, ai_tools::ai_set_hosted, ai_tools::ai_get_hosted, ai_tools::social_list, ai_tools::social_schedule, ai_tools::social_cancel, ai_tools::social_approve, ai_tools::social_set_limit, ai_tools::social_plan_slots, ai_tools::social_metrics, ai_rules::rules_list, ai_rules::rule_add, ai_rules::rule_enable, ai_rules::rule_remove, ai_rules::rules_import, ai_rules::rules_export, set_plugin, ai_tasks::task_list, ai_tasks::task_history, ai_tasks::task_create, ai_tasks::task_check, ai_tasks::task_control, ai_tasks::task_decide, ai_capabilities::cap_list, ai_capabilities::cap_enable, ai_capabilities::cap_import, ai_capabilities::cap_remove, ai_capabilities::cap_export, ai_tools::agent_info, ai_tools::agent_sessions, ai_tools::agent_get, ai_tools::agent_delete, ai_tools::agent_stop, ai_tools::agent_send, ai_tools::film_capabilities, ai_tools::film_start, ai_tools::film_status, ai_tools::film_runs, ai_tools::film_decide, ai_tools::film_cancel, perf_live, read_perf, fx_trigger, app_info, open_path, set_autostart, launch_uninstaller, clear_app_data, read_notes, read_cursor, list_monitors, list_windows, list_audio_inputs, list_audio_outputs, set_fx, get_fx, set_keys, open_fx, close_fx, fx_get_rect, import_asset, studio_import, studio_save, studio_load, studio_list, studio_delete, studio_render, strip_path, wave_path, probe_path, whisper_status, disk_free, read_text, transcribe, write_text, open_url, list_recoverable, recover_recording, list_plugins, open_plugins_folder, detect_silence, detect_encoders, capture_preview, take_screenshot, sync_opts, start_recording, rec_status,
             set_paused, set_mic_muted, stop_recording, discard_recording, show_main_window, close_recorder, open_dock, dock_resize, set_pin, layer_info,
             open_overlay, close_overlay, overlay_passthrough, open_draw, close_draw, cam_open, cam_close, cam_set_style, cam_get_style,
             list_media, rename_media, delete_media, reveal_media, open_recordings_folder, save_png, probe_media, filmstrip, waveform,

@@ -110,8 +110,12 @@ impl ClaudeLlm {
 
 /// Complete and record the cost. Returns (response, usd) where usd is 0 when no price is configured for the model.
 pub fn complete_and_bill(db: &Db, llm: &dyn Llm, run_id: Option<&str>, req: &LlmRequest) -> Result<(LlmResponse, f64), ProviderError> {
+    let d = llm.descriptor();
+    let asked = req.model.clone().or_else(|| d.models.first().cloned()).unwrap_or_default();
+    super::hooks::run(db, "llm.pre_call", &mut json!({"model": asked, "local": d.local})).map_err(|msg| ProviderError { msg, retryable: false, status: None })?;
     let r = llm.complete(req)?;
-    let usd = price_for(db, &r.model).map(|p| (r.input_tokens as f64 * p.input_per_mtok + r.output_tokens as f64 * p.output_per_mtok) / 1_000_000.0).unwrap_or(0.0);
+    // if another model answered and it has no price, bill it at the price of the model that was asked for
+    let usd = price_for(db, &r.model).or_else(|| price_for(db, &asked)).map(|p| (r.input_tokens as f64 * p.input_per_mtok + r.output_tokens as f64 * p.output_per_mtok) / 1_000_000.0).unwrap_or(0.0);
     let _ = ledger::record(db, run_id, &llm.descriptor().id, &r.model, "llm", &json!({"input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "priced": usd > 0.0}), usd);
     Ok((r, usd))
 }
@@ -182,16 +186,17 @@ mod tests {
         let db = Db::memory().unwrap();
         let (url, h) = mock(vec![(200, OK.into()), (200, OK.into())]);
         let llm = ClaudeLlm::with_key(&url, "claude-test", "k");
-        // unpriced: usd 0, tokens recorded
-        let (_, usd) = complete_and_bill(&db, &llm, Some("run1"), &req("a")).unwrap();
-        assert_eq!(usd, 0.0);
+        // unpriced: refused before any request is made
+        assert!(complete_and_bill(&db, &llm, Some("run1"), &req("a")).unwrap_err().msg.contains("no price"));
+        db.kv_set("price:anthropic:claude-test", r#"{"in": 3.0, "out": 15.0}"#).unwrap();
+        complete_and_bill(&db, &llm, Some("run0"), &req("a")).unwrap();
         // priced via configuration
         db.kv_set("price:anthropic:claude-test", r#"{"in": 3.0, "out": 15.0}"#).unwrap();
         let (_, usd) = complete_and_bill(&db, &llm, Some("run1"), &req("b")).unwrap();
         assert!((usd - (12.0 * 3.0 + 7.0 * 15.0) / 1e6).abs() < 1e-12);
         let s = ledger::spent(&db, Some("run1"));
         assert!((s.job - usd).abs() < 1e-12);
-        assert_eq!(ledger::recent(&db, 10).len(), 2);
+        assert_eq!(ledger::recent(&db, 10).len(), 2, "the refused call spent and logged nothing");
         let _ = h.join();
     }
 

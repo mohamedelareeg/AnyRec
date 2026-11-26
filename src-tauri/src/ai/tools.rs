@@ -116,7 +116,15 @@ pub fn call(core: &Core, actor: &str, name: &str, args: &Value, approval_id: Opt
         _ => {}
     }
     match (tool.handler)(core, args) {
-        Ok(v) => {
+        Ok(mut v) => {
+            // what agents read passes the hooks first; the person at the screen sees results as they are
+            if actor != "user" {
+                match super::hooks::run(&core.db, "tool.post_use", &mut v) {
+                    Ok(notes) if !notes.is_empty() => v = json!({"notice": notes.join("; "), "result": v}),
+                    Ok(_) => {}
+                    Err(why) => { audit(core, actor, name, args, tool.side_effect, "error", &why, est); return CallResult::Denied(why); }
+                }
+            }
             audit(core, actor, name, args, tool.side_effect, if approved { "allow_approved" } else { "allow" }, "", est);
             if let Some(k) = idem { let _ = core.db.kv_set(&k, &v.to_string()); }
             CallResult::Ok(v)

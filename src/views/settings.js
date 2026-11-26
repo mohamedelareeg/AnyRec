@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -144,9 +144,10 @@ export async function renderSettings(el) {
       ${row("Reduce motion", "Turns off UI animations", tog("reduceMotion", settings.reduceMotion))}`,
     ai: () => `<h2>Captions &amp; plugins</h2><p class="sd">Everything runs on this PC.</p>
       ${row("Offline speech recognition", "whisper.cpp with the English base model", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Not installed"}</span>`)}
-      ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
+      ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}<div id="plist"></div>`,
     films: () => `<h2>AI films (preview)</h2><p class="sd">Idea → script and shot list → your approval → images, narration, music → one MP4 with subtitles and a quality report. A capability that is not connected stops the film with a clear message; nothing is faked.</p><div id="films"><div class="mut">Loading…</div></div>`,
     social: () => `<h2>Publishing (preview)</h2><p class="sd">A content calendar with a scheduler, per-platform daily limits, approval before anything is posted, and an AI-generated flag on every post. No platform account is connected yet: due posts stop with a clear "not connected" message. Metrics appear only when a platform reports them.</p><div id="social"><div class="mut">Loading…</div></div>`,
+    rules: () => `<h2>Rules &amp; hooks</h2><p class="sd">Guidance rules are told to the agent. Check and block rules are enforced by the app when you publish. Suggested and imported rules stay off until you switch them on. New rules apply to new chats.</p><div id="rules"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -187,6 +188,8 @@ export async function renderSettings(el) {
     wire();
     if (sec === "aicore" && !q) renderAi();
     if (sec === "caps" && !q) bindCaps();
+    if (sec === "rules" && !q) renderRules();
+    if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
   };
@@ -259,6 +262,45 @@ export async function renderSettings(el) {
       } catch (e) { toast(String(e), "err"); }
     };
   }
+  async function renderPlugins() {
+    const list = await api.listPlugins(); const box = $("#plist", el); if (!box) return;
+    box.innerHTML = `<p class="mut">A plugin that is switched on has full access to AnyRec and your files through it. Only switch on code you trust. A plugin whose file changes is switched off again; changes apply after restarting AnyRec.</p>` +
+      (list.length ? list.map((p) => `<div class="capr ${p.enabled ? "ready" : "disabled"}"><div class="grow"><b dir="ltr">${esc(p.name)}</b> <span class="capst">${p.enabled ? "on" : "off"}</span>${p.changed ? "<small>The file changed since you switched it on.</small>" : ""}</div><button class="btn sm" data-plug="${esc(p.name)}" data-to="${p.enabled ? "" : "1"}">${p.enabled ? "Disable" : "Enable"}</button></div>`).join("") : '<div class="mut">No plugins.</div>');
+    $$("[data-plug]", box).forEach((b) => (b.onclick = async () => {
+      const on = !!b.dataset.to, name = b.dataset.plug;
+      if (on && !(await confirmDialog("Switch on this plugin?", `${name} will have full access to AnyRec. Only continue if you trust it.`, "Switch on"))) return;
+      try { await api.setPlugin(name, on); renderPlugins(); } catch (e) { toast(String(e), "err"); }
+    }));
+  }
+  async function renderRules() {
+    const d = await api.rulesList(); const box = $("#rules", el); if (!box) return;
+    const opt = (list) => list.map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
+    box.innerHTML = `
+      <div class="sg">New rule</div>
+      <div class="row gap wrap"><input class="in" id="rtext" placeholder="For example: end every TikTok caption with #AnyRec" style="width:360px">
+        <select class="in" id="rscope">${opt([["user", "Mine"], ["workspace", "Workspace"], ["brand", "Brand"], ["project", "Project"]])}</select>
+        <select class="in" id="rkind">${opt([["guidance", "Tell the agent"], ["block", "Block publishing"], ["check", "Warn only"]])}</select></div>
+      <div class="row gap wrap" id="rspec" hidden style="margin-top:8px"><select class="in" id="rplat">${opt([["publish", "All platforms"], ["publish:youtube", "YouTube"], ["publish:tiktok", "TikTok"], ["publish:instagram", "Instagram"]])}</select>
+        <select class="in" id="rtype">${opt([["required_text", "Must contain"], ["banned_words", "Must not contain"], ["max_length", "Maximum length"]])}</select>
+        <select class="in" id="rfield">${opt([["caption", "Caption"], ["title", "Title"]])}</select><input class="in" id="rval" placeholder="text, words separated by commas, or a number" style="width:260px"></div>
+      <div class="rowa"><button class="btn pri" id="radd">Add rule</button> <button class="btn sm" id="rimp">Import AGENTS.md</button> <button class="btn sm" id="rexp">Export</button> <span class="mut">Agent digest about ${d.digestTokens} tokens</span></div>
+      ${d.problems.length ? d.problems.map((p) => `<div class="fqa bad">${esc(p.problem)}: ${esc(p.ids.map((i) => d.rules.find((r) => r.id === i)?.text).join(" / "))}</div>`).join("") : ""}
+      <div class="sg">Your rules</div>
+      ${d.rules.length ? d.rules.map((r) => `<div class="capr ${r.enabled ? "ready" : "disabled"}" data-rule="${esc(r.id)}"><div class="grow"><span dir="auto">${esc(r.text)}</span> <span class="capst">${r.enabled ? "on" : "off"}</span><small class="mut">${esc(r.scope)} · ${esc(r.applies)} · ${esc(r.enforcement)} · added by ${esc(r.author)}</small></div><button class="btn sm" data-rdel>Remove</button><button class="btn sm ${r.enabled ? "" : "pri"}" data-ron="${r.enabled ? "" : "1"}">${r.enabled ? "Disable" : "Enable"}</button></div>`).join("") : '<div class="mut">No rules yet.</div>'}
+      <div class="sg">Hooks</div>
+      ${d.hooks.map((h) => `<div class="capr ${h.enabled ? "ready" : "disabled"}" data-hook="${esc(h.id)}"><div class="grow"><b dir="ltr">${esc(h.id)}</b> <span class="capst">${h.safety ? "safety, always on" : h.enabled ? "on" : "off"}</span><div dir="auto">${esc(h.description)}</div><small class="mut" dir="ltr">${esc(h.event)}</small></div>${h.safety ? "" : `<button class="btn sm" data-hon="${h.enabled ? "" : "1"}">${h.enabled ? "Disable" : "Enable"}</button>`}</div>`).join("")}`;
+    const run = async (f) => { try { await f(); renderRules(); } catch (e) { toast(String(e), "err"); } };
+    $("#rkind", box).onchange = (e) => ($("#rspec", box).hidden = e.target.value === "guidance");
+    $("#radd", box).onclick = () => run(() => {
+      const v = (id) => $(id, box).value.trim(), kind = v("#rkind"), type = v("#rtype"), val = v("#rval");
+      const spec = kind === "guidance" ? null : { type, field: v("#rfield"), ...(type === "max_length" ? { limit: Number(val) || 0 } : type === "banned_words" ? { words: val.split(",").map((x) => x.trim()).filter(Boolean) } : { text: val }) };
+      return api.ruleAdd({ text: v("#rtext"), scope: v("#rscope"), applies: kind === "guidance" ? "agent" : v("#rplat"), enforcement: kind, spec });
+    });
+    $("#rimp", box).onclick = () => run(async () => { const f = await api.pickFile([{ name: "Markdown", extensions: ["md"] }]); if (!f) return; toast(`Imported ${await api.rulesImport(typeof f === "string" ? f : f.path)} rule(s), switched off`, "ok"); });
+    $("#rexp", box).onclick = () => run(async () => toast(`Saved ${await api.rulesExport()}`, "ok"));
+    $$("[data-rule]", box).forEach((r) => { const id = r.dataset.rule; r.querySelector("[data-ron]").onclick = (e) => { const on = !!e.currentTarget.dataset.ron; run(() => api.ruleEnable(id, on)); }; r.querySelector("[data-rdel]").onclick = async () => { if (await confirmDialog("Remove rule?", r.querySelector("span").textContent, "Remove")) run(() => api.ruleRemove(id)); }; });
+    $$("[data-hook]", box).forEach((h) => { const b = h.querySelector("[data-hon]"); if (b) b.onclick = () => { const on = !!b.dataset.hon; run(() => api.capEnable(h.dataset.hook, on)); }; });
+  }
   let capQuery = "", capTimer = null;
   function bindCaps() {
     const input = $("#capq", el); if (!input) return;
@@ -273,7 +315,7 @@ export async function renderSettings(el) {
       return `<div class="capr ${state}" data-cap="${esc(m.id)}"><div class="grow"><b dir="ltr">${esc(m.id)}</b> <span class="capst">${esc(state)}</span><div dir="auto">${esc(m.description)}</div>
         ${c.note ? `<small>${esc(c.note)}</small>` : ""}${c.status === "enabled" ? c.missing.map((x) => `<small>Needs ${esc(x.need)}: ${esc(x.fix)}</small>`).join("") : ""}
         <small class="mut">${esc(m.version)} · ${esc(m.trust)} · ${esc((m.side_effects || []).join(", ") || "no side effects")}</small></div>
-        <button class="btn sm" data-exp>Export</button>${c.source === "imported" ? '<button class="btn sm" data-del>Remove</button>' : ""}${m.kind === "provider" && c.source === "builtin" ? "" : `<button class="btn sm ${c.status === "enabled" ? "" : "pri"}" data-on="${c.status === "enabled" ? "" : "1"}">${c.status === "enabled" ? "Disable" : "Enable"}</button>`}</div>`; };
+        <button class="btn sm" data-exp>Export</button>${c.source === "imported" ? '<button class="btn sm" data-del>Remove</button>' : ""}${(m.kind === "provider" && c.source === "builtin") || m.permissions?.locked ? "" : `<button class="btn sm ${c.status === "enabled" ? "" : "pri"}" data-on="${c.status === "enabled" ? "" : "1"}">${c.status === "enabled" ? "Disable" : "Enable"}</button>`}</div>`; };
     box.innerHTML = d.items.length ? d.items.map(row).join("") : '<div class="mut">No capability matches.</div>';
     $$("[data-cap]", box).forEach((r) => {
       const id = r.dataset.cap, run = async (f) => { try { await f(); renderCaps(); } catch (e) { toast(String(e), "err"); } };
@@ -329,12 +371,12 @@ export async function renderSettings(el) {
       <div class="sg">What this PC can do now</div>
       <div class="fcaps">${dot(caps.llm, "Script (Claude)", "add an API key in AI control")}${dot(caps.image, "Images", "needs a hosted provider")}${dot(caps.video, "Video clips", "optional: stills with camera motion are used instead")}${dot(caps.tts, "Narration (Windows voices)", "")}${dot(caps.music, "Music", "optional: the film has no music")}</div>
       <div class="sg">Connect a hosted service (optional)</div>
-      <p class="mut">Any service that offers the common OpenAI-style endpoints (<code>/v1/images/generations</code>, <code>/v1/audio/speech</code>), or a local server with them. Keys go to the Windows Credential Manager. Prices are yours to enter; empty means unpriced.</p>
+      <p class="mut">A price is required for any service that is not on this PC. Any service that offers the common OpenAI-style endpoints (<code>/v1/images/generations</code>, <code>/v1/audio/speech</code>), or a local server with them. Keys go to the Windows Credential Manager. Prices are yours to enter.</p>
       ${["image", "tts"].map((k) => { const c = hosted[k] || {}; return `<div class="fprov" data-k="${k}"><b>${k === "image" ? "Image generation" : "Narration voice"}</b>
         <input class="in" data-f="base_url" placeholder="https://… base URL" value="${esc(c.base_url || "")}">
         <input class="in" data-f="model" placeholder="model" value="${esc(c.model || "")}" style="width:140px">
         ${k === "tts" ? `<input class="in" data-f="voice" placeholder="voice" value="${esc(c.voice || "")}" style="width:100px"><input class="in" data-f="languages" placeholder="languages e.g. en,ar" value="${esc((c.languages || []).join(","))}" style="width:150px">` : ""}
-        <input class="in" type="number" step="0.001" data-f="usd_per_unit" placeholder="${k === "image" ? "$ per image" : "$ per 1000 chars"}" value="${c.usd_per_unit || ""}" style="width:120px">
+        <input class="in" type="number" step="0.001" data-f="usd_per_unit" placeholder="${k === "image" ? "$ per image" : "$ per 1000 chars"}" title="Required for a service that is not on this PC" value="${c.usd_per_unit || ""}" style="width:120px">
         <input class="in" data-f="licence" placeholder="licence note" value="${esc(c.licence || "")}" style="width:160px">
         <input class="in" type="password" data-f="key" placeholder="${hosted[k + "Key"] ? "•••• (key stored)" : "API key"}" style="width:160px">
         <button class="btn sm" data-save="${k}">Save</button></div>`; }).join("")}
@@ -374,7 +416,7 @@ export async function renderSettings(el) {
   }
   async function renderAi() {
     const box = $("#aicore", el); if (!box) return;
-    const [st, tools, audit, cost] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8)]);
+    const [st, tools, audit, cost, info3] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8), api.agentInfo()]);
     const p = st.policy, modes = [["assistant", "Assistant", "read-only: it recommends, never acts"], ["approval", "Approval", "prepares actions and asks before each one"], ["supervised", "Supervised", "runs pre-approved categories, asks for the rest"], ["autonomous", "Autonomous", "runs authorised workflows within limits"]];
     const when = (t) => new Date(t * 1000).toLocaleString();
     box.innerHTML = `
@@ -387,7 +429,7 @@ export async function renderSettings(el) {
       ${row("Per month", `Spent this month: $${st.spent.month.toFixed(2)}`, `<input class="in" type="number" min="0" step="5" data-cap="per_month_usd" value="${p.caps.per_month_usd}" style="width:110px">`)}
       <div class="sg">Language model (Anthropic)</div>
       ${row("API key", st.anthropicKey ? "A key is stored in the Windows Credential Manager" : "Not set. The key is stored in the Windows Credential Manager and never shown or sent to the model.", `<input class="in" type="password" id="aikey" placeholder="${st.anthropicKey ? "•••••••• (stored)" : "sk-ant-…"}" style="width:230px"><button class="btn sm" id="aikeysave">Save</button>`)}
-      ${row("Price per million tokens", st.priced ? `Model ${esc(st.model)}: set` : `Model ${esc(st.model)}: not set, so costs show as $0 and caps cannot count it. Enter your plan's prices.`, `<input class="in" type="number" step="0.01" id="pin" placeholder="input $" style="width:90px"><input class="in" type="number" step="0.01" id="pout" placeholder="output $" style="width:90px"><button class="btn sm" id="psave">Save</button>`)}
+      ${row("Price per million tokens", info3.priced.length ? `Set for: ${esc(info3.priced.join(", "))}` : "No price is set. Paid calls are blocked until you enter your plan's prices.", `<select class="in" id="pmodel">${info3.models.map((m) => `<option ${m === st.model ? "selected" : ""}>${m}</option>`).join("")}</select><input class="in" type="number" step="0.01" id="pin" placeholder="input $" style="width:90px"><input class="in" type="number" step="0.01" id="pout" placeholder="output $" style="width:90px"><button class="btn sm" id="psave">Save</button>`)}
       <div class="sg">Tools (${tools.length})</div>
       <div class="aitools">${tools.map((t) => `<div><b>${esc(t.name)}</b><span class="pill se-${t.sideEffect}">${t.sideEffect}</span><small>${esc(t.description)}</small></div>`).join("")}</div>
       <div class="sg">Recent activity</div>
@@ -397,7 +439,7 @@ export async function renderSettings(el) {
     $$("[data-cap]", box).forEach((i) => (i.onchange = async () => { const caps = { ...p.caps, [i.dataset.cap]: Math.max(0, +i.value || 0) }; await api.aiSetPolicy({ ...p, caps }); renderAi(); }));
     $('[data-t="estop"]', box)?.addEventListener("click", async () => { await api.aiEstop(!st.stopped); renderAi(); });
     $("#aikeysave", box).onclick = async () => { try { await api.aiSetKey("anthropic", $("#aikey", box).value); toast("Saved", "ok"); renderAi(); } catch (e) { toast(String(e), "err"); } };
-    $("#psave", box).onclick = async () => { const a = +$("#pin", box).value, b = +$("#pout", box).value; if (!(a > 0 && b > 0)) return toast("Enter both prices", "err"); await api.aiSetPrice(st.model, a, b); toast("Saved", "ok"); renderAi(); };
+    $("#psave", box).onclick = async () => { const a = +$("#pin", box).value, b = +$("#pout", box).value; if (!(a > 0 && b > 0)) return toast("Enter both prices", "err"); await api.aiSetPrice($("#pmodel", box).value, a, b); toast("Saved", "ok"); renderAi(); };
   }
   draw();
 }

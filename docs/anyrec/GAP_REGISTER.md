@@ -19,8 +19,8 @@ Status: `fixed+verified` | `fixed, unverified` | `open` | `blocked` | `needs you
 | GAP-013 | P2 | broken | `agent_send` | a crash inside a run left the chat locked | caught and reported | fixed, unverified |
 | GAP-014 | P2 | docs drift | `CAPABILITIES.md` | built items still listed as planned | rows corrected | fixed |
 | GAP-015 | P1 | untested | agent, Claude, hosted adapters | never called a real service | run with your keys | blocked (keys) |
-| GAP-016 | P1 | design | spend caps | a model with no price counts as $0, so caps cannot stop it (the UI warns) | refuse paid calls until priced | needs your decision |
-| GAP-017 | P2 | design | plugins | local plugins run with the full app API and require `unsafe-eval` | permissions for plugins, or remove them | needs your decision |
+| GAP-016 | P1 | design | spend caps | a model with no price counts as $0, so caps cannot stop it (the UI warns) | paid calls are refused until priced | fixed+verified (unit; decided 26 Nov) |
+| GAP-017 | P2 | design | plugins | local plugins run with the full app API and require `unsafe-eval` | plugins are off until switched on, pinned to the file content; limited permissions remain open | partly fixed (decided 26 Nov); `unsafe-eval` stays |
 | GAP-018 | P2 | insecure | `read_text`, `studio_import` | read any `.json`/`.txt`, import any media path the web view names | choose files on the Rust side | open |
 | GAP-019 | P2 | incomplete | emergency stop | a film already running in the MCP process does not halt between steps | engine reads the stored flag | open |
 | GAP-020 | P2 | untested | dependencies | no `cargo audit` or `clippy` | install, add to CI | open |
@@ -32,4 +32,4 @@ Status: `fixed+verified` | `fixed, unverified` | `open` | `blocked` | `needs you
 | GAP-026 | P2 | missing | LLM calls | no tracing beyond the cost ledger | observability slice | open |
 | GAP-027 | P3 | missing | publishing, video and music generation | no adapters; they fail with an explicit message | needs chosen services | blocked (accounts) |
 
-P0: all three fixed. P1: GAP-015 is blocked and GAP-016 needs a decision; the rest are fixed (two without a separate live test).
+P0: all three fixed. P1: GAP-015 is blocked; the rest are fixed (two without a separate live test).

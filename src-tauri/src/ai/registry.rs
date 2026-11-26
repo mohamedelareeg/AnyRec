@@ -124,6 +124,7 @@ pub fn set_enabled(db: &Db, actor: &str, id: &str, on: bool) -> Result<(), Strin
     let r = row(db, id).ok_or("unknown capability")?;
     // a switch must mean something: providers are only descriptions of what is configured
     if r.3 == "builtin" && r.0.contains("\"kind\":\"provider\"") { return Err("providers are configured in Settings, not switched off here".into()); }
+    if !on && super::hooks::is_locked(id) { return Err("this is a safety hook and cannot be switched off".into()); }
     if on {
         let m: Manifest = serde_json::from_str(&r.0).map_err(|e| e.to_string())?;
         if let Some(p) = suspicious(&m).filter(|_| r.3 != "builtin") { return Err(format!("this manifest cannot be enabled: its text contains \"{p}\"")); }
@@ -198,7 +199,8 @@ pub fn search(entries: &[Entry], query: &str, limit: usize) -> Vec<(f64, Entry)>
 }
 
 /// The compact index a model sees: one line per usable capability. Full definitions are fetched one at a time.
-pub fn index(entries: &[Entry]) -> String { entries.iter().filter(|e| e.status == "enabled").map(|e| format!("{}{} - {}", e.manifest.id, if e.available { "" } else { " (unavailable)" }, e.manifest.description)).collect::<Vec<_>>().join("\n") }
+/// Hooks are left out: they run by themselves and cannot be chosen.
+pub fn index(entries: &[Entry]) -> String { entries.iter().filter(|e| e.status == "enabled" && e.manifest.kind != "hook").map(|e| format!("{}{} - {}", e.manifest.id, if e.available { "" } else { " (unavailable)" }, e.manifest.description)).collect::<Vec<_>>().join("\n") }
 
 #[cfg(test)]
 mod tests {

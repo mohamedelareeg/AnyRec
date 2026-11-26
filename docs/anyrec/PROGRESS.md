@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 3: rules and hooks (26 Nov 2026)
+- `ai/rules.rs`: layered rules (workspace > brand > project > user > session), guidance digest (capped about 600 tokens, fixed per chat), check/block publishing rules (length, required text, banned words, quiet hours in the engine), linter, AGENTS.md import/export. Agent proposals and imports start switched off.
+- `ai/hooks.rs`: cost guard, message and result credential redaction (safety, locked), instruction screen and publishing rules (switchable). Blocks are audited.
+- Decisions applied: paid model or remote service calls are refused without a price (GAP-016); plugins are off until enabled and switch off when their file changes (GAP-017, partly).
+- Verified: unit tests, `scripts/t_rules.js` in a packaged debug build (agent-proposal step covered by unit test only, because the app was in read-only mode).
+- Not done: webhook / judge / human hooks, hook time limits, the other lifecycle events, rules for anything but the agent and publishing, a quiet-hours form in the UI, rule proposal cards in chat, conflict one-click fixes. Redaction matches known key shapes only.
+
 ## Agent platform slice 2: task system (26 Nov 2026)
 - `ai/tasks.rs`: task trees with dependencies (cycles refused), checklists, evidence, definition of done, leases/heartbeats/checkpoints, retries, pause/resume/cancel, stale propagation, append-only history, computed progress.
 - `ai_tasks.rs`: tool tasks run under the normal permission engine (approval parks the task); films appear as 7-step task trees checked against the real output file; agent tools `task.list/get/create/claim/submit`. The agent cannot pass human checks, waive anything, or satisfy an automatic check with its own report.

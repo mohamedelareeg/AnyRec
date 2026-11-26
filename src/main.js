@@ -70,7 +70,7 @@ const pluginCmds = [];
 async function loadPlugins() {
   const AnyRec = { api, settings, toast, go, registerCommand: (name, fn, ic = "sparkles") => pluginCmds.push([name, ic, fn]) };
   window.AnyRec = AnyRec;
-  try { for (const p of await api.listPlugins()) { try { new Function("AnyRec", p.code)(AnyRec); } catch (e) { toast(`Plugin ${p.name}: ${e}`, "err"); } } } catch { /* no plugins */ }
+  try { for (const p of await api.listPlugins()) { if (!p.code) continue; /* only plugins the user switched on */ try { new Function("AnyRec", p.code)(AnyRec); } catch (e) { toast(`Plugin ${p.name}: ${e}`, "err"); } } } catch { /* no plugins */ }
 }
 
 // Command palette: Ctrl+K from anywhere in the main window.
