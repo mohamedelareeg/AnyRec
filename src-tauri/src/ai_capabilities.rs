@@ -53,6 +53,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out.push(builtin("agent.producer".into(), "agent", "The AI Studio chat agent that plans videos and uses tools.".into(), &["chat", "agent", "producer", "المساعد"], &["anthropic"], &["film.script"], "spend"));
     out.push(builtin("automation.film-pipeline".into(), "automation", "Durable pipeline from script to approved, assembled and checked film.".into(), &["film", "pipeline", "render", "فيلم"], &["ffmpeg"], &["film.script"], "write"));
     out.push(builtin("automation.publishing-scheduler".into(), "automation", "Checks the publishing calendar every thirty seconds and processes due posts.".into(), &["schedule", "publish", "calendar", "النشر"], &["publisher"], &["social.schedule"], "publish"));
+    out.push(builtin("automation.notifications".into(), "automation", "Tells you about approvals, failures and finished work.".into(), &["notifications", "alerts", "تنبيهات", "إشعارات"], &[], &[], "write"));
     out.push(builtin("automation.engine".into(), "automation", "Starts your automations on schedules and events.".into(), &["automation", "schedule", "trigger", "أتمتة"], &[], &[], "write"));
     out.push(builtin("automation.task-runner".into(), "automation", "Runs ready tool tasks in dependency order under the normal permissions.".into(), &["tasks", "run", "queue", "المهام"], &[], &["task.create"], "write"));
     for h in ai::hooks::HOOKS.iter() {
@@ -212,7 +213,7 @@ mod tests {
         for t in c.tools.describe() { let n = t["name"].as_str().unwrap(); assert!(TOOL_META.iter().any(|m| m.0 == n), "add search words for {n}"); }
         registry::sync_builtins(&c.db, &all).unwrap();
         let index = registry::index(&registry::list(&c.db, &Env::default()));
-        assert!(index.chars().count() / 4 < 2000, "the index must stay small: {} tokens", index.chars().count() / 4);
+        assert!(index.chars().count() / 4 < 2100, "the index must stay small: {} tokens", index.chars().count() / 4);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { init, native, api, settings, saveSettings } from "./api.js";
 import { toast, $, $$, icon, esc } from "./ui.js";
+import { bindBell } from "./notifications.js";
 import { renderRecord } from "./views/record.js";
 import { renderLibrary } from "./views/library.js";
 import { renderEditor } from "./views/editor.js";
@@ -31,6 +32,7 @@ async function route() {
       <div class="brandrow"><div class="brand">${icon("dot", 22)}</div><b class="wordmark">AnyRec</b><button class="ncol" id="ncol" title="Collapse / expand the menu">${icon("expand", 16)}</button></div>
       ${nav}
       <div class="sp"></div>
+      <button class="nv nbell" id="nbell" title="Notifications">${icon("info", 20)}<span>Notifications</span><em class="nbadge" id="nbadge" hidden></em></button>
       <button class="nrec" id="nrec" title="Open the recorder (Alt+R)">${icon("record", 18)}<span>Record</span><kbd>Alt+R</kbd></button>
       <button class="nprof" id="nprof" title="Switch profile"><i>${P.brand.logo ? `<img src="${api.srcPath(P.brand.logo)}" alt="">` : esc(P.emoji || "🎬")}</i><span><b>${esc(P.name || "")}</b><small>${esc(P.brand.name || "No channel name")}</small></span></button>
       <button class="nver" id="nver" title="About AnyRec and its developer"></button>
@@ -38,6 +40,7 @@ async function route() {
     <div class="main">${full ? "" : `<header class="topbar"><h2>${title}</h2><button class="tsearch" id="tsearch">${icon("search", 16)}<span>Search or run a command…</span><kbd>Ctrl K</kbd></button><span class="sp"></span>${issues ? `<button class="tchip warn" id="tissues">${icon("warn", 15)}<span>${issues} to set up</span></button>` : ""}<button class="ib" id="ttour" title="Guided tour">${icon("info", 18)}</button></header>`}<main class="view ${full ? "" : "has-top"}" id="view"></main></div></div>`;
   $$("[data-go]", app).forEach((b) => (b.onclick = () => go(`/${b.dataset.go}`)));
   $("#ncol", app).onclick = () => { const sh = document.querySelector(".shell"); const now = !sh.classList.contains("collapsed"); settings.navCollapsed = now; saveSettings("navCollapsed"); sh.classList.toggle("collapsed", now); };
+  bindBell($("#nbell", app), $("#nbadge", app));
   $("#nrec", app).onclick = () => api.openDock().catch((e) => toast(String(e), "err"));
   $("#nver", app).onclick = () => { sessionStorage.setItem("setsec", "about"); go("/settings"); };
   $("#nprof", app).onclick = (e) => profileMenu(e.currentTarget);

@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -153,6 +153,7 @@ export async function renderSettings(el) {
     mcp: () => `<h2>MCP servers</h2><p class="sd">Connect tools from other programs and services. Every tool starts off. Allow only what you need, and say what each can do: "destructive" always asks first. A tool that changes is switched off until you review it. A local server is a normal program with your rights.</p><div id="mcpbox"><div class="mut">Loading…</div></div>`,
     agents: () => `<h2>Agents</h2><p class="sd">An agent is a role with instructions, a model, the tools it may use and hard limits. Pick one when you start a chat, or let the producer call them as helpers. Suggested agents stay off until you switch them on.</p><div id="agentsbox"><div class="mut">Loading…</div></div>`,
     autos: () => `<h2>Automations</h2><p class="sd">Run steps on a schedule or when something happens. Each run becomes a task, and your permission mode still applies. Every automation starts off: check its dry run, then switch it on. It only runs while AnyRec is open, and missed times are skipped.</p><div id="autobox"><div class="mut">Loading…</div></div>`,
+    notify: () => `<h2>Notifications</h2><p class="sd">Approvals, failures and finished work appear under the bell. Windows alerts and a webhook are off until you choose them. A webhook message says what happened, never the title or file name.</p><div id="notifybox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -198,6 +199,7 @@ export async function renderSettings(el) {
     if (sec === "mcp" && !q) renderMcp();
     if (sec === "agents" && !q) renderAgents();
     if (sec === "autos" && !q) renderAutos();
+    if (sec === "notify" && !q) renderNotify();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -379,6 +381,25 @@ export async function renderSettings(el) {
       r.querySelector('[data-g="remove"]')?.addEventListener("click", async () => { if (await confirmDialog("Remove agent?", name, "Remove")) run(() => api.agentProfileRemove(name)); });
       r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.agentProfileEnable(name, on)); };
     });
+  }
+  async function renderNotify() {
+    const d = await api.notifySettings(); const box = $("#notifybox", el); if (!box) return;
+    const p = d.prefs, has = (k, c) => (p.channels[k] ?? ["app"]).includes(c);
+    const hours = (id, v) => `<input class="in" type="number" min="0" max="23" id="${id}" value="${v}" style="width:70px">`;
+    box.innerHTML = `
+      <div class="sg">What to send where</div>
+      <table class="ntable"><tr><th></th><th>In the app</th><th>Windows alert</th><th>Webhook</th></tr>${d.kinds.map((k) => `<tr data-kind="${esc(k.kind)}"><td>${esc(k.example)}</td>${["app", "windows", "webhook"].map((c) => `<td><input type="checkbox" data-ch="${c}" ${has(k.kind, c) ? "checked" : ""}></td>`).join("")}</tr>`).join("")}</table>
+      <div class="sg">Quiet hours (Windows alerts and webhook)</div>
+      <div class="row gap wrap"><label><input type="checkbox" id="nq" ${p.quiet_on ? "checked" : ""}> On</label><label class="mut">From ${hours("nqf", p.quiet_from)}</label><label class="mut">To ${hours("nqt", p.quiet_to)}</label><label><input type="checkbox" id="nqc" ${p.critical_breaks_quiet ? "checked" : ""}> Critical ones may still arrive</label></div>
+      ${row("Escalate unanswered requests", "Minutes before an unread approval is also sent outside the app. 0 is never.", `<input class="in" type="number" min="0" max="1440" id="nesc" value="${p.escalate_minutes}" style="width:90px">`)}
+      <div class="sg">Webhook</div>
+      ${row("Address", "https, or a program on this PC", `<input class="in" id="nurl" dir="ltr" value="${esc(p.webhook_url)}" placeholder="https://…" style="width:320px">`)}
+      ${row("Signing secret", d.hasSecret ? "A secret is stored" : "Optional. Used to sign each message.", `<input class="in" type="password" id="nsec" placeholder="${d.hasSecret ? "•••••• (stored)" : "secret"}" style="width:220px">`)}
+      <div class="rowa"><button class="btn pri" id="nsave">Save</button> <button class="btn sm" id="ntest">Send a test</button></div>
+      ${d.deliveries.length ? `<div class="sg">Recent deliveries</div><div class="aiaudit">${d.deliveries.map((x) => `<div><b>${esc(x.channel)}</b><em>${esc(x.state)}</em><small>${x.attempts} attempt(s)${x.error ? " · " + esc(x.error) : ""}</small></div>`).join("")}</div>` : ""}`;
+    const read = () => ({ channels: Object.fromEntries($$("[data-kind]", box).map((r) => [r.dataset.kind, $$("[data-ch]:checked", r).map((x) => x.dataset.ch)])), quiet_on: $("#nq", box).checked, quiet_from: +$("#nqf", box).value, quiet_to: +$("#nqt", box).value, critical_breaks_quiet: $("#nqc", box).checked, escalate_minutes: +$("#nesc", box).value, webhook_url: $("#nurl", box).value.trim(), arabic: (settings.lang ?? "en") === "ar" });
+    $("#nsave", box).onclick = async () => { try { await api.notifySave(read(), $("#nsec", box).value); toast("Saved", "ok"); renderNotify(); } catch (e) { toast(String(e), "err"); } };
+    $("#ntest", box).onclick = async () => { try { await api.notifyTest(); toast("Sent. See the bell.", "ok"); setTimeout(renderNotify, 8000); } catch (e) { toast(String(e), "err"); } };
   }
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const describe = (t) => t.kind === "daily" ? `Every day at ${t.at}` : t.kind === "weekly" ? `Every ${t.days.map((d) => DAYS[d]).join(", ")} at ${t.at}` : t.kind === "every" ? `Every ${t.minutes} minutes` : t.kind === "event" ? `When: ${t.event}` : "Manual";

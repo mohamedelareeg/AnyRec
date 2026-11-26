@@ -147,15 +147,15 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 ## Notifications
 | Item | Status | Note |
 |---|---|---|
-| event taxonomy and priorities | PLANNED |  |
-| in-app notification centre | PLANNED | toasts only |
+| event taxonomy and priorities | IMPLEMENTED+VERIFIED | 7 kinds, 3 priorities; no digest priority |
+| in-app notification centre | IMPLEMENTED+VERIFIED | bell, unread count, mark read, open; checked every 7 s, not pushed |
 | web and mobile push | PLANNED |  |
 | email, Telegram, WhatsApp | PLANNED |  |
-| Slack, Discord, Teams, SMS, webhooks | PLANNED |  |
-| preferences, quiet hours and digests | PLANNED |  |
-| dedupe, escalation and receipts | PLANNED |  |
+| Slack, Discord, Teams, SMS, webhooks | PLANNED | signed generic webhook built and checked locally; no chat services or SMS |
+| preferences, quiet hours and digests | IMPLEMENTED-UNVERIFIED | per kind and channel, quiet hours (unit-tested); no digests or per-project settings |
+| dedupe, escalation and receipts | IMPLEMENTED+VERIFIED | collapse, dedupe, escalation and retries; no read receipts from outside channels |
 | secure actionable links | PLANNED |  |
-| localised templates and learned timing | PLANNED |  |
+| localised templates and learned timing | IMPLEMENTED-UNVERIFIED | English and Arabic templates, Arabic unreviewed; no learned timing |
 
 ## Platform
 | Item | Status | Note |

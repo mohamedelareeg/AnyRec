@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 8: notifications (26 Nov 2026)
+- `ai/notify.rs`: events from tasks, approvals, posts, automation pauses and spend caps become notifications; templates in English and Arabic; collapse, dedupe, quiet hours, escalation, retries.
+- Channels: in-app centre (bell), a signed webhook that carries no titles or file names, Windows alerts.
+- Verified: unit tests (signature checked against RFC 4231), `scripts/t_notify.js` 11/11 with a local receiver in a packaged debug build. **Windows alerts have never been shown in a test** (enabling them writes a per-user registry entry); quiet hours and escalation were not waited for live; no outside webhook service tried.
+- Not done: web / mobile push, email, Telegram, WhatsApp, Slack, Discord, Teams, SMS, digests, learned timing, approve buttons inside notifications, changing preferences by asking the agent.
+
 ## Agent platform slice 7: automations (26 Nov 2026)
 - `ai/automation.rs`: daily / weekly / every-N-minutes / manual / event triggers (new recording file, task failed, work finished, post failed), typed conditions, `{{event.field}}` in steps; each firing is a task tree run by the task runner under normal permissions.
 - Safety: every automation starts off (agent drafts included), dry run, one run at a time, daily limit, duplicate-event protection, pause after 3 failed runs, automations cannot trigger on their own work, emergency stop and `automation.engine` switch.

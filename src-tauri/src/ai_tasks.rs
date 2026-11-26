@@ -137,6 +137,7 @@ pub fn sync_films(core: &Core) {
 
 pub fn start_runner() {
     std::thread::spawn(|| loop { std::thread::sleep(std::time::Duration::from_secs(2)); tick(ai::core()); });
+    std::thread::spawn(|| loop { std::thread::sleep(std::time::Duration::from_secs(5)); crate::ai_notify::tick(ai::core()); });
 }
 
 /// A film's tasks mirror its workflow, so the only control that means something is cancelling the film itself.

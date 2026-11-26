@@ -93,5 +93,7 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | MCP server: revision 2026-07-28, resources, prompts | IMPLEMENTED+VERIFIED at protocol level; no third-party client | `ai::mcp::tests` |
 | Agent profiles, parallel helpers, loop guard | IMPLEMENTED-UNVERIFIED against a live model (mock tests; screen checked) | `ai::agents::tests`, `ai::agent::tests`, `scripts/t_agents.js` |
 | Automations: schedules and events with dry run, limits and auto-pause | IMPLEMENTED+VERIFIED (internal triggers only) | `ai::automation::tests`, `ai_automation::tests`, `scripts/t_autos.js` |
+| Notifications: in-app centre and signed webhook | IMPLEMENTED+VERIFIED (local receiver) | `ai::notify::tests`, `scripts/t_notify.js` |
+| Windows alerts | IMPLEMENTED-UNVERIFIED | never shown in a test |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

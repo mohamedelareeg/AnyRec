@@ -61,6 +61,8 @@ const MIGRATIONS: &[&str] = &[
     super::agents::MIGRATION,
     // v8: automations
     super::automation::MIGRATION,
+    // v9: notifications
+    super::notify::MIGRATION,
 ];
 
 impl Db {
