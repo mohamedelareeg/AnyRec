@@ -585,7 +585,7 @@ export async function renderStudio(el) {
       <div class="xf" id="xrow1"><label>Resolution</label><select id="xres"><option value="0">Same as project (${project.height}p)</option><option value="2160">2160p (4K)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div>
       <div class="xf" id="xrow2"><label>Frame rate</label><select id="xfps"><option value="0">Same as project (${project.fps})</option><option>24</option><option>30</option><option>60</option></select></div>
       <div class="xf" id="xrow4"><label>Encoder</label><select id="xenc"><option value="cpu">CPU (x264 · best quality)</option></select></div>
-      <div class="xf" id="xrow5"><label>Loudness</label><label class="chkl2"><input type="checkbox" id="xnorm"> Normalise to −14 LUFS (YouTube standard)</label></div>
+      <div class="xf" id="xrow5"><label>Loudness</label><label class="chkl2"><input type="checkbox" id="xnorm" ${project.normalize ? "checked" : ""}> Normalise to −14 LUFS (YouTube standard)</label></div>
       <div class="xf" id="xrow3"><label>Quality</label><select id="xq">${EXPORT_QUALITY.map(([n, v], i) => `<option value="${v}" ${i === 2 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
       <div id="xprog" hidden><div class="bar"><b id="xbar"></b></div><div class="mut" id="xtxt" style="margin-top:6px">Rendering…</div></div>
       <div class="row end"><button class="btn ghost" id="xcancel">Close</button><button class="btn" id="xqueue">Add to queue</button><button class="btn pri" id="xgo">${icon("download", 16)} Export</button></div></div>`;
@@ -732,5 +732,7 @@ export async function renderStudio(el) {
     if (lib) { await newAndOpen(`${lib.name}`); return; }
     settings.studioAdd = null;
   }
-  await showProjects();
+  const open = sessionStorage.getItem("studioOpen"); // "Open in Studio" from a finished film
+  sessionStorage.removeItem("studioOpen");
+  if (open) await openProject(open); else await showProjects();
 }

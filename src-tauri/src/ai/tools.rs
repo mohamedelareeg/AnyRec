@@ -74,6 +74,10 @@ fn audit(core: &Core, actor: &str, tool: &str, args: &Value, se: SideEffect, dec
     ));
 }
 
+fn consume(core: &Core, id: Option<&str>) -> bool {
+    id.is_some_and(|id| core.db.with(|c| c.execute("UPDATE approval SET status='used' WHERE id=?1 AND status='approved'", [id])).map(|n| n == 1).unwrap_or(false))
+}
+
 /// Call a tool. `approval_id` is the id of an approval the user already granted for exactly this call.
 pub fn call(core: &Core, actor: &str, name: &str, args: &Value, approval_id: Option<&str>) -> CallResult {
     let Some(tool) = core.tools.get(name) else { return CallResult::Error(format!("unknown tool '{name}'")); };
@@ -88,7 +92,7 @@ pub fn call(core: &Core, actor: &str, name: &str, args: &Value, approval_id: Opt
     let est = tool.estimate.as_ref().map(|f| f(core, args)).unwrap_or(0.0);
     let target = tool.target_arg.as_ref().and_then(|a| args.get(a)).and_then(|t| t.as_str());
     let policy = core.policy();
-    let decision = perm::decide(&policy, tool.side_effect, est, ledger::spent(&core.db, None), target, perm::is_stopped());
+    let decision = perm::decide(&policy, tool.side_effect, est, ledger::spent(&core.db, None), target, core.stopped());
     let approved = match approval_id {
         Some(id) => core.db.with(|c| c.query_row("SELECT status, tool, args FROM approval WHERE id=?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))).ok()
             .map(|(st, t, a)| st == "approved" && t.as_deref() == Some(name) && a.as_deref() == Some(&hash_value(args))).unwrap_or(false),
@@ -96,7 +100,8 @@ pub fn call(core: &Core, actor: &str, name: &str, args: &Value, approval_id: Opt
     };
     match decision {
         Decision::Deny(why) => { audit(core, actor, name, args, tool.side_effect, "deny", &why, 0.0); return CallResult::Denied(why); }
-        Decision::Ask(why) if !approved => {
+        // an approval is used up by the call it approved; a second identical call asks again
+        Decision::Ask(why) if !(approved && consume(core, approval_id)) => {
             let id = new_id("apr");
             let _ = core.db.with(|c| c.execute("INSERT INTO approval(id,tool,action,args,status,created) VALUES(?1,?2,?3,?4,'pending',?5)", rusqlite::params![id, name, format!("{}: {}", name, why), hash_value(args), now()]));
             audit(core, actor, name, args, tool.side_effect, "ask", &why, est);
@@ -154,6 +159,29 @@ mod tests {
         assert!(matches!(call(&core, "agent", "video.generate", &json!({"prompt": "OTHER", "seconds": 5}), Some(&id)), CallResult::NeedsApproval { .. }));
         assert!(matches!(call(&core, "agent", "video.generate", &args, Some(&id)), CallResult::Ok(_)));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn one_approval_runs_one_call_only() {
+        let (core, hits) = core_with(Mode::Approval);
+        let args = json!({"prompt": "mars", "seconds": 5});
+        let id = match call(&core, "agent", "video.generate", &args, None) { CallResult::NeedsApproval { approval_id, .. } => approval_id, r => panic!("{r:?}") };
+        core.engine.approve(&id, true).unwrap();
+        assert!(matches!(call(&core, "agent", "video.generate", &args, Some(&id)), CallResult::Ok(_)));
+        assert!(matches!(call(&core, "agent", "video.generate", &args, Some(&id)), CallResult::NeedsApproval { .. }), "replay must ask again");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_emergency_stop_survives_a_restart() {
+        let dir = std::env::temp_dir().join(crate::ai::db::new_id("estop-test"));
+        std::fs::create_dir_all(&dir).unwrap();
+        Core::open(&dir).unwrap().set_stopped(true).unwrap();
+        let again = Core::open(&dir).unwrap();
+        assert!(again.stopped());
+        again.set_stopped(false).unwrap();
+        assert!(!Core::open(&dir).unwrap().stopped());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

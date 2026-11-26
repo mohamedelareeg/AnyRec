@@ -83,6 +83,31 @@ impl Llm for ClaudeLlm {
     }
 }
 
+impl ClaudeLlm {
+    /// Streaming Messages request. `on_event` receives each server-sent event; returning false stops reading.
+    pub fn stream(&self, body: &Value, on_event: &mut dyn FnMut(Value) -> bool) -> Result<(), ProviderError> {
+        let key = (self.key)().ok_or(ProviderError { msg: "no Anthropic API key configured".into(), retryable: false, status: None })?;
+        let mut req = ureq::post(&format!("{}/v1/messages", self.base_url))
+            .set("x-api-key", key.expose())
+            .set("anthropic-version", "2023-06-01")
+            .timeout(std::time::Duration::from_secs(600));
+        if body.get("fallbacks").is_some() { req = req.set("anthropic-beta", "server-side-fallback-2026-07-01"); }
+        let resp = match req.send_json(body.clone()) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) => {
+                let detail = r.into_json::<Value>().ok().and_then(|v| v["error"]["message"].as_str().map(String::from)).unwrap_or_default();
+                return Err(ProviderError { msg: format!("HTTP {code}: {detail}"), retryable: code == 429 || code >= 500, status: Some(code) });
+            }
+            Err(e) => return Err(ProviderError { msg: format!("network error: {e}"), retryable: true, status: None }),
+        };
+        for line in std::io::BufRead::lines(std::io::BufReader::new(resp.into_reader())) {
+            let line = line.map_err(|e| ProviderError { msg: format!("the stream was interrupted: {e}"), retryable: true, status: None })?;
+            if let Some(v) = line.strip_prefix("data:").and_then(|d| serde_json::from_str::<Value>(d.trim()).ok()) { if !on_event(v) { break; } }
+        }
+        Ok(())
+    }
+}
+
 /// Complete and record the cost. Returns (response, usd) where usd is 0 when no price is configured for the model.
 pub fn complete_and_bill(db: &Db, llm: &dyn Llm, run_id: Option<&str>, req: &LlmRequest) -> Result<(LlmResponse, f64), ProviderError> {
     let r = llm.complete(req)?;

@@ -72,6 +72,13 @@ impl Engine {
         self.db.with(|c| { let mut s = c.prepare("SELECT id FROM run WHERE state IN ('pending','running')")?; let r = s.query_map([], |r| r.get(0))?; r.collect() }).unwrap_or_default()
     }
 
+    /// Mark a run as being driven by this process; refreshed while it works.
+    pub fn heartbeat(&self, run: &str, at: i64) { let _ = self.db.kv_set(&format!("lease:{run}"), &at.to_string()); }
+    /// Unfinished runs that nobody has been driving for `stale_secs` (the app or process that ran them is gone).
+    pub fn orphaned(&self, at: i64, stale_secs: i64) -> Vec<String> {
+        self.unfinished().into_iter().filter(|r| self.db.kv_get(&format!("lease:{r}")).and_then(|v| v.parse::<i64>().ok()).map_or(true, |t| at - t >= stale_secs)).collect()
+    }
+
     pub fn approve(&self, approval_id: &str, ok: bool) -> Result<(), String> {
         let n = self.db.with(|c| c.execute("UPDATE approval SET status=?2, decided=?3 WHERE id=?1 AND status='pending'", rusqlite::params![approval_id, if ok { "approved" } else { "rejected" }, now()]))?;
         if n == 0 { Err("no pending approval with that id".into()) } else { Ok(()) }
@@ -144,6 +151,8 @@ impl Engine {
                 }
             }
         }
+        // a cancel that arrived while the last step was running still wins
+        if cancel.load(Ordering::SeqCst) { self.set_state(run_id, "cancelled", None); return Ok(RunState::Cancelled); }
         self.db.with(|c| c.execute("UPDATE run SET state='done', error=NULL, updated=?2 WHERE id=?1", rusqlite::params![run_id, now()]))?;
         self.db.with(|c| c.execute("INSERT OR REPLACE INTO kv(k,v) VALUES(?1,?2)", rusqlite::params![format!("result:{run_id}"), value.to_string()]))?;
         Ok(RunState::Done(value))
@@ -185,6 +194,27 @@ mod tests {
             StepDef::new("a", { let a = a.clone(); move |_, i| { a.fetch_add(1, Ordering::SeqCst); Ok(Outcome::Done(json!({"a": i["n"].as_i64().unwrap() + 1}))) } }),
             StepDef::new("b", { let b = b.clone(); move |_, i| { b.fetch_add(1, Ordering::SeqCst); Ok(Outcome::Done(json!({"b": i["a"].as_i64().unwrap() * 10}))) } }),
         ] }
+    }
+
+    #[test]
+    fn only_runs_without_a_fresh_lease_are_orphaned() {
+        let e = Engine::new(Arc::new(Db::memory().unwrap()));
+        e.register(counter_wf(Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))));
+        let id = e.start("wf", &json!({"n": 1})).unwrap();
+        e.heartbeat(&id, 1000);
+        assert!(e.orphaned(1010, 30).is_empty());
+        assert_eq!(e.orphaned(1031, 30), vec![id.clone()]);
+        e.run(&id).unwrap();
+        assert!(e.orphaned(5000, 30).is_empty(), "finished runs are never resumed");
+    }
+
+    #[test]
+    fn cancel_during_the_last_step_is_not_overwritten_by_done() {
+        let e = Arc::new(Engine::new(Arc::new(Db::memory().unwrap())));
+        let weak = Arc::downgrade(&e);
+        e.register(WorkflowDef { name: "c".into(), steps: vec![StepDef::new("only", move |c: &StepCtx, i: &Value| { weak.upgrade().unwrap().cancel(&c.run_id); Ok(Outcome::Done(i.clone())) })] });
+        let id = e.start("c", &json!({})).unwrap();
+        assert_eq!(e.run(&id).unwrap(), RunState::Cancelled);
     }
 
     #[test]

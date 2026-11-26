@@ -89,6 +89,52 @@ fn bible_brief(b: &Value) -> String {
 Story bible (use these ids):{t}") }
 }
 
+// ---- the user's own material (input["script"], input["media"][i].visual / .audio, input["music_file"]) ----
+fn own<'a>(input: &'a Value, i: usize, field: &str) -> Option<&'a str> { input["media"][i][field].as_str().filter(|s| !s.trim().is_empty()) }
+
+fn ext_of(p: &str) -> String { std::path::Path::new(p).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() }
+pub fn is_video_file(p: &str) -> bool { ["mp4", "mov", "mkv", "avi", "webm", "m4v", "wmv"].contains(&ext_of(p).as_str()) }
+pub fn is_image_file(p: &str) -> bool { ["png", "jpg", "jpeg", "bmp", "webp"].contains(&ext_of(p).as_str()) }
+pub fn is_audio_file(p: &str) -> bool { ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma"].contains(&ext_of(p).as_str()) }
+
+/// Link (or copy) the user's file next to the films so the Studio can preview it. The original is never modified.
+fn keep_own(d: &Deps, src: &str) -> Result<(String, String), StepError> {
+    let m = std::fs::metadata(src).map_err(|_| fatal(format!("file not found: {src}")))?;
+    let when = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|x| x.as_secs()).unwrap_or(0);
+    let key = hash_value(&json!({"own": src, "size": m.len(), "modified": when}));
+    let dir = d.out_dir.join("media");
+    std::fs::create_dir_all(&dir).map_err(fatal)?;
+    let dest = dir.join(format!("{}.{}", &key[..key.len().min(24)], ext_of(src)));
+    if !dest.exists() && std::fs::hard_link(src, &dest).is_err() { std::fs::copy(src, &dest).map_err(fatal)?; }
+    Ok((key, dest.to_string_lossy().to_string()))
+}
+
+fn seconds_of(p: &str) -> f64 { crate::media::probe(std::path::Path::new(p)).map(|x| x.duration).unwrap_or(0.0) }
+
+/// The user's own script: same shape as a model plan, but a visual prompt is only needed for shots without their own picture,
+/// narration may be empty, and a video shot with no length given lasts as long as the video.
+pub fn user_plan(script: &Value, input: &Value) -> Result<Value, String> {
+    let arr = script["shots"].as_array().filter(|a| !a.is_empty() && a.len() <= 60).ok_or("add between 1 and 60 shots")?;
+    let mut out = vec![];
+    for (i, s) in arr.iter().enumerate() {
+        let n = s["narration"].as_str().unwrap_or("").trim();
+        let vp = s["visual_prompt"].as_str().unwrap_or("").trim();
+        let visual = own(input, i, "visual");
+        match visual {
+            Some(v) if !is_video_file(v) && !is_image_file(v) => return Err(format!("shot {}: the picture must be an image or a video file", i + 1)),
+            None if vp.len() < 10 => return Err(format!("shot {}: choose a picture or video, or describe the image to generate", i + 1)),
+            _ => {}
+        }
+        if own(input, i, "audio").is_some_and(|a| !is_audio_file(a) && !is_video_file(a)) { return Err(format!("shot {}: the voice file must be audio", i + 1)); }
+        let secs = match s["seconds"].as_f64().filter(|x| *x > 0.0) {
+            Some(x) => x,
+            None => visual.filter(|v| is_video_file(v)).map(seconds_of).filter(|x| *x > 0.0).unwrap_or(6.0),
+        };
+        out.push(json!({"narration": n, "visual_prompt": vp, "seconds": secs.clamp(1.0, 600.0), "characters": [], "location": ""}));
+    }
+    Ok(json!({"title": script["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("My film"), "logline": script["logline"].as_str().unwrap_or(""), "shots": out}))
+}
+
 fn done(o: Outcome) -> Result<Value, StepError> { match o { Outcome::Done(v) => Ok(v), _ => Err(StepError::fatal("unexpected step outcome")) } }
 
 /// Which shots (0-based) overlap any black / frozen segment, given each shot's duration.
@@ -110,6 +156,10 @@ pub fn definition(deps: Arc<Deps>) -> WorkflowDef {
     let d1 = deps.clone();
     let plan = StepDef::new("plan", move |ctx: &StepCtx, input: &Value| {
         let d = &d1;
+        if input["script"].is_object() {
+            let plan = user_plan(&input["script"], input).map_err(fatal)?;
+            return Ok(Outcome::Done(json!({"input": input, "plan": plan})));
+        }
         let p = (d.providers)();
         let llm = p.llm().map_err(prov)?;
         let n = input["shots"].as_u64().unwrap_or(3) as usize;
@@ -136,8 +186,17 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         let style = st["input"]["style"].as_str().unwrap_or("cinematic, realistic, natural lighting").to_string();
         let plan_key = asset_key(&st["plan"], "plan", "1", &json!({}), None);
         let mut stills = vec![]; let mut clips = vec![]; let mut notes = vec![];
-        let image = p.image().map_err(prov)?;
+        let mut generated = 0;
         for (i, shot) in st["plan"]["shots"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            if let Some(src) = own(&st["input"], i, "visual") {
+                let (key, path) = keep_own(d, src)?;
+                let video = is_video_file(&path);
+                stills.push(json!({"key": key, "path": path, "cached": false, "own": true, "licence": ["supplied by the user"]}));
+                clips.push(if video { json!({"key": key, "path": path, "own": true, "seconds": seconds_of(&path)}) } else { Value::Null });
+                continue;
+            }
+            let image = p.image().map_err(prov)?;
+            generated += 1;
             budget(d, &ctx.run_id)?;
             let seed_i = 1000 + i as i64 + 100 * st["salt"][i.to_string()].as_i64().unwrap_or(0);
             // the key depends on this shot's prompt only (not the whole plan) -> editing another shot never invalidates it
@@ -155,6 +214,7 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
             if !hit { record(d, &ctx.run_id, &image.id(), &model_used, "image", json!({"shot": i}), usd); }
             stills.push(json!({"key": asset.key, "path": asset.path, "cached": hit, "licence": licence}));
             // optional animated clip from the still
+            if p.video.is_none() { clips.push(Value::Null); }
             if let Some(video) = &p.video {
                 let secs = shot["seconds"].as_f64().unwrap_or(6.0).min(video.max_seconds());
                 let vparams = json!({"w": w, "h": h, "fps": fps, "seconds": secs});
@@ -170,7 +230,7 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
                 clips.push(json!({"key": clip.key, "path": clip.path, "cached": vhit}));
             }
         }
-        if p.video.is_none() { notes.push("No video provider is connected: shots use the generated still images with a slow camera move, not generated video."); }
+        if p.video.is_none() && generated > 0 { notes.push("No video provider is connected: shots use the generated still images with a slow camera move, not generated video."); }
         let mut st2 = st.clone();
         st2["stills"] = json!(stills); st2["clips"] = json!(clips); st2["notes"] = json!(notes);
         Ok(Outcome::Done(st2))
@@ -181,12 +241,37 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
     let narration = StepDef::new("narration", move |ctx: &StepCtx, st: &Value| {
         let d = &d3;
         let p = (d.providers)();
-        let tts = p.tts().map_err(prov)?;
         let lang = st["input"]["language"].as_str().unwrap_or("en").to_string();
         let plan_key = asset_key(&st["plan"], "plan", "1", &json!({}), None);
         let (mut nar, mut starts, mut secs, mut t) = (vec![], vec![], vec![], 0.0f64);
         for (i, shot) in st["plan"]["shots"].as_array().cloned().unwrap_or_default().iter().enumerate() {
             let text = shot["narration"].as_str().unwrap_or("");
+            let planned = shot["seconds"].as_f64().unwrap_or(6.0);
+            // the user's own voice recording wins over synthesis
+            if let Some(src) = own(&st["input"], i, "audio") {
+                let (key, path) = keep_own(d, src)?;
+                let dur = seconds_of(&path);
+                let shot_secs = planned.max(dur + 0.8);
+                nar.push(json!({"key": key, "path": path, "cached": false, "own": true, "seconds": dur}));
+                starts.push(t + 0.3); secs.push(shot_secs); t += shot_secs;
+                continue;
+            }
+            if text.is_empty() {
+                // no words for this shot: keep the sound of the user's own clip, if it has any
+                let clip = own(&st["input"], i, "visual").filter(|v| is_video_file(v)).filter(|v| crate::media::probe(std::path::Path::new(v)).map(|x| x.has_audio).unwrap_or(false));
+                let mut entry = Value::Null;
+                if let Some(src) = clip {
+                    let (key, path) = keep_own(d, src)?;
+                    let wav = PathBuf::from(format!("{path}.{}ms.wav", (planned * 1000.0) as u64));
+                    let o = crate::util::ffmpeg_cmd().args(["-y", "-v", "error", "-i"]).arg(&path).args(["-vn", "-t", &format!("{planned:.3}"), "-ar", "48000", "-ac", "2"]).arg(&wav).output().map_err(fatal)?;
+                    if !o.status.success() { return Err(fatal("could not read the sound of a video shot")); }
+                    entry = json!({"key": key, "path": wav, "cached": false, "own": true, "fromClip": true, "seconds": seconds_of(&wav.to_string_lossy())});
+                }
+                nar.push(entry);
+                starts.push(t); secs.push(planned); t += planned;
+                continue;
+            }
+            let tts = p.tts().map_err(prov)?;
             let params = json!({"lang": lang, "rate": 0});
             let key = asset_key(&json!({"text": text}), &tts.id(), "1", &params, None);
             let (mut usd, mut model) = (0.0, String::new());
@@ -213,6 +298,12 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         let d = &d4;
         let p = (d.providers)();
         let mut st2 = st.clone();
+        if let Some(src) = st["input"]["music_file"].as_str().filter(|s| !s.is_empty()) {
+            if !is_audio_file(src) { return Err(fatal("the music file must be audio")); }
+            let (key, path) = keep_own(d, src)?;
+            st2["music"] = json!({"key": key, "path": path, "cached": false, "own": true, "seconds": seconds_of(&path)});
+            return Ok(Outcome::Done(st2));
+        }
         match &p.music {
             None => { st2["music"] = Value::Null; let mut n = st["notes"].as_array().cloned().unwrap_or_default(); n.push(json!("No music provider is connected: the film has no music.")); st2["notes"] = json!(n); }
             Some(m) => {
@@ -228,7 +319,8 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
                     Ok(g.bytes)
                 }).map_err(fatal)?;
                 if !hit { record(d, &ctx.run_id, &m.id(), &model, "music", json!({"seconds": total}), usd); }
-                st2["music"] = json!({"key": a.key, "path": a.path, "cached": hit});
+                let len = seconds_of(a.path.as_deref().unwrap_or(""));
+                st2["music"] = json!({"key": a.key, "path": a.path, "cached": hit, "seconds": len});
             }
         }
         Ok(Outcome::Done(st2))
@@ -250,13 +342,16 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
         for (i, sh) in shots_json.iter().enumerate() {
             let (path, is_video) = match st["clips"].get(i).and_then(|c| c["path"].as_str()) { Some(p) => (p.to_string(), true), None => (st["stills"][i]["path"].as_str().unwrap_or("").to_string(), false) };
             plan.shots.push(Shot { visual: path.into(), is_video, seconds: secs.get(i).copied().unwrap_or(6.0), caption: sh["narration"].as_str().unwrap_or("").to_string() });
-            plan.narration.push((st["narration"][i]["path"].as_str().unwrap_or("").into(), st["starts"][i].as_f64().unwrap_or(0.0)));
+            if let Some(n) = st["narration"][i]["path"].as_str() { plan.narration.push((n.into(), st["starts"][i].as_f64().unwrap_or(0.0))); }
             for k in [&st["stills"][i]["key"], &st["clips"][i]["key"], &st["narration"][i]["key"]] { if let Some(k) = k.as_str() { parents.push(k.to_string()); } }
         }
         if let Some(m) = st["music"]["path"].as_str() { plan.music = Some(m.into()); if let Some(k) = st["music"]["key"].as_str() { parents.push(k.into()); } }
         // provenance + licence ledger: which models touched this output and under what terms
         let used = d.db.with(|c| { let mut s = c.prepare("SELECT provider, model, kind, SUM(usd), COUNT(*) FROM cost WHERE run_id=?1 GROUP BY provider, model, kind")?; let r = s.query_map([&ctx.run_id], |r| Ok(json!({"provider": r.get::<_, String>(0)?, "model": r.get::<_, Option<String>>(1)?, "kind": r.get::<_, String>(2)?, "usd": r.get::<_, f64>(3)?, "calls": r.get::<_, i64>(4)?})))?; r.collect::<Result<Vec<_>, _>>() }).unwrap_or_default();
-        plan.provenance = json!({"ai_generated": true, "title": title, "idea": st["input"]["idea"], "generated_by": "AnyRec", "models_used": used, "notes": st["notes"], "disclosure": "Contains AI-generated or AI-assisted media. Label as synthetic where a platform requires it.", "c2pa": "not embedded (planned)"});
+        // AI is involved if a model was called, or any picture / voice was generated (cached results count too)
+        let some = |k: &str| st[k].as_array().is_some_and(|a| a.iter().any(|x| x["path"].is_string() && x["own"] != json!(true)));
+        let ai_used = !st["input"]["script"].is_object() || some("stills") || some("narration") || some("clips") || (st["music"]["path"].is_string() && st["music"]["own"] != json!(true));
+        plan.provenance = json!({"ai_generated": ai_used, "title": title, "idea": st["input"]["idea"], "generated_by": "AnyRec", "models_used": used, "notes": st["notes"], "disclosure": if ai_used { "Contains AI-generated or AI-assisted media. Label as synthetic where a platform requires it." } else { "Assembled from the user's own material; no generated media." }, "c2pa": "not embedded (planned)"});
         let rep = assemble::assemble(&plan).map_err(fatal)?;
         let film_key = hash_value(&json!({"plan": st["plan"], "parents": parents, "shots": secs}));
         let _ = d.assets.put(&film_key, &Spec { kind: "film", ext: "json", model: "assembly", version: "1", params: &json!({}), seed: None, meta: json!({"path": rep.out}), parents: &parents, licence: vec![] }, rep.out.to_string_lossy().as_bytes());
@@ -266,7 +361,7 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
 });
     let assemble_step = { let f = assemble_f.clone(); StepDef::new("assemble", move |c: &StepCtx, v: &Value| f(c, v)).retries(1, 300) };
 
-    let qa_f = Arc::new(move |ctx: &StepCtx, st: &Value| -> Result<Outcome, StepError> {
+    let qa_f = Arc::new(move |_ctx: &StepCtx, st: &Value| -> Result<Outcome, StepError> {
         let out = PathBuf::from(st["out"].as_str().unwrap_or(""));
         let q = assemble::qa(&out, st["seconds"].as_f64().unwrap_or(0.0), -14.0).map_err(fatal)?;
         let mut st2 = st.clone();
@@ -279,9 +374,9 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
     let repair = StepDef::new("repair", move |ctx: &StepCtx, st: &Value| {
         if st["qa"]["passed"] == json!(true) || st["repairs"].as_u64().unwrap_or(0) >= 1 { return Ok(Outcome::Done(st.clone())); }
         let secs: Vec<f64> = st["shot_seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
-        let bad = shots_with_defects(&st["qa"]["defects"], &secs);
+        let bad: Vec<usize> = shots_with_defects(&st["qa"]["defects"], &secs).into_iter().filter(|i| st["stills"][*i]["own"] != json!(true)).collect(); // the user's own pictures are never replaced
         let mut st2 = st.clone();
-        if bad.is_empty() { st2["repair"] = json!({"attempted": false, "reason": "the remaining issues cannot be tied to a single shot"}); return Ok(Outcome::Done(st2)); }
+        if bad.is_empty() { st2["repair"] = json!({"attempted": false, "reason": "the remaining issues cannot be fixed by regenerating a shot"}); return Ok(Outcome::Done(st2)); }
         for i in &bad { let k = i.to_string(); let n = st2["salt"][&k].as_i64().unwrap_or(0) + 1; st2["salt"][&k] = json!(n); }
         st2["repairs"] = json!(1);
         let first_issues = st["qa"]["issues"].clone();
@@ -440,6 +535,41 @@ mod tests {
         assert!(v["repair"]["before"].to_string().contains("black"), "{}", v["repair"]);
         assert_eq!(imgs.load(Ordering::SeqCst), 4, "3 first images + 1 regenerated");
         assert_eq!(v["qa"]["passed"], json!(true), "after repair: {}", v["qa"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_film_from_the_users_own_script_and_media_needs_no_ai_provider() {
+        let db = Arc::new(Db::memory().unwrap());
+        let root = std::env::temp_dir().join(crate::ai::db::new_id("own-test"));
+        std::fs::create_dir_all(&root).unwrap();
+        let ff = |args: &[&str], out: &std::path::Path| assert!(crate::util::ffmpeg_cmd().args(["-y", "-v", "error"]).args(args).arg(out).status().unwrap().success());
+        // TEST INPUTS standing in for the user's files
+        let (img, vid, voice, music) = (root.join("p.png"), root.join("c.mp4"), root.join("v.wav"), root.join("m.wav"));
+        ff(&["-f", "lavfi", "-i", "testsrc2=s=640x360:d=1", "-frames:v", "1"], &img);
+        ff(&["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-f", "lavfi", "-i", "sine=f=500:d=4", "-pix_fmt", "yuv420p", "-shortest"], &vid);
+        ff(&["-f", "lavfi", "-i", "sine=f=300:d=3"], &voice);
+        ff(&["-f", "lavfi", "-i", "sine=f=200:d=3"], &music);
+        let engine = Engine::new(db.clone());
+        register(&engine, Arc::new(Deps { db: db.clone(), assets: AssetStore::new(db.clone(), &root.join("assets")), out_dir: root.join("out"), providers: Box::new(Providers::default) }));
+        let mut inp = input("", "en", 2);
+        inp["script"] = json!({"title": "Mine", "shots": [{"narration": "My own words.", "seconds": 4}, {"narration": ""}]});
+        inp["media"] = json!([{"visual": img, "audio": voice}, {"visual": vid}]);
+        inp["music_file"] = json!(music);
+        let id = engine.start(WORKFLOW, &inp).unwrap();
+        let apr = match engine.run(&id).unwrap() { RunState::WaitingApproval(a) => a, s => panic!("{s:?}") };
+        engine.approve(&apr, true).unwrap();
+        let v = match engine.run(&id).unwrap() { RunState::Done(v) => v, s => panic!("{s:?}") };
+        assert!(std::path::Path::new(v["out"].as_str().unwrap()).exists());
+        assert!((v["seconds"].as_f64().unwrap() - 8.0).abs() < 0.3, "4 s picture shot + 4 s clip: {}", v["seconds"]);
+        assert_eq!(v["narration"][1]["fromClip"], json!(true), "the clip keeps its own sound");
+        let prov = std::fs::read_to_string(v["provenance"].as_str().unwrap()).unwrap();
+        assert!(prov.contains("\"ai_generated\": false"), "{prov}");
+        let q = &v["qa"];
+        assert_eq!(q["black"], json!(0), "{q}");
+        assert!(img.exists() && vid.exists(), "originals untouched");
+        // a shot with neither a picture nor a description is refused
+        assert!(user_plan(&json!({"shots": [{"narration": "x"}]}), &json!({})).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -249,7 +249,7 @@ pub fn export(id: &str, o: ExportOpts) -> Result<String, String> {
     let volume = if o.volume > 0.0 { o.volume.clamp(0.0, 3.0) } else { 1.0 };
     let audio = info.has_audio && !o.mute;
     let stem = if o.name.trim().is_empty() { format!("{} (edited)", src.file_stem().unwrap().to_string_lossy()) } else { clean_name(&o.name) };
-    let fmt = if o.format.is_empty() { "mp4" } else { o.format.as_str() };
+    let fmt = crate::safety::export_format(&o.format)?;
     let out = unique_path(&stem, fmt);
 
     // GIF has no sound and MP3 has no picture; only build (and map) the streams each format needs.
@@ -462,7 +462,7 @@ pub fn transcribe(path: &Path, start: f64, dur: f64) -> Result<Vec<Word>, String
 
 pub fn write_text(name: &str, content: &str) -> Result<String, String> {
     let stem = Path::new(name).file_stem().map(|s| clean_name(&s.to_string_lossy())).unwrap_or_default();
-    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or("txt".into());
+    let ext = crate::safety::text_ext(&Path::new(name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or("txt".into()))?;
     let p = unique_path(&stem, &ext);
     fs::write(&p, content).map_err(es)?;
     Ok(p.file_name().unwrap().to_string_lossy().to_string())

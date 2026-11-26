@@ -1,6 +1,7 @@
 #![allow(dead_code)] // foundations: parts are used by later milestones
 
 //! AnyRec AI platform foundations (Milestone 1): state, assets, durable workflows, tools, permissions, providers.
+pub mod agent;
 pub mod analyze;
 pub mod assemble;
 pub mod assets;
@@ -45,6 +46,9 @@ impl Core {
     pub fn in_memory() -> Result<Core, String> {
         Ok(Core::build(db::Db::memory()?, &std::env::temp_dir().join(db::new_id("ai-assets"))))
     }
+    /// The emergency stop is stored, so it holds across restarts and applies to the MCP server process too.
+    pub fn stopped(&self) -> bool { perm::is_stopped() || self.db.kv_get("estop").as_deref() == Some("1") }
+    pub fn set_stopped(&self, on: bool) -> Result<(), String> { perm::emergency_stop(on); self.db.kv_set("estop", if on { "1" } else { "0" }) }
     pub fn policy(&self) -> perm::Policy { self.policy.lock().unwrap().clone() }
     pub fn set_policy(&self, p: perm::Policy) -> Result<(), String> {
         self.db.kv_set("policy", &serde_json::to_string(&p).map_err(|e| e.to_string())?)?;
@@ -59,6 +63,7 @@ pub fn core() -> &'static Core {
     CORE.get_or_init(|| {
         let c = Core::open(&crate::util::data_dir()).expect("could not open the AnyRec state database");
         crate::ai_tools::register(&c);
+        if c.db.kv_get("estop").as_deref() == Some("1") { perm::emergency_stop(true); }
         let deps = Arc::new(film::Deps { db: c.db.clone(), assets: assets::AssetStore::new(c.db.clone(), &crate::util::data_dir().join("ai-assets")), providers: Box::new(capabilities::Providers::detect), out_dir: crate::util::media_dir().join("Films") });
         film::register(&c.engine, deps);
         c

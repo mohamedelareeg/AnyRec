@@ -145,7 +145,7 @@ pub fn assemble(p: &Plan) -> Result<Report, String> {
         let provenance_summary = p.provenance.to_string();
         a.extend([s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), s("20"), s("-pix_fmt"), s("yuv420p")]);
         if audio.is_some() { a.extend([s("-c:a"), s("aac"), s("-b:a"), s("192k")]); }
-        a.extend([s("-movflags"), s("+faststart"), s("-t"), format!("{:.3}", p.total()), s("-metadata"), format!("title={}", p.title), s("-metadata"), s("comment=Contains AI-generated or AI-assisted media. See the .provenance.json file next to this video."), s("-metadata"), format!("description={}", provenance_summary.chars().take(900).collect::<String>())]);
+        a.extend([s("-movflags"), s("+faststart"), s("-t"), format!("{:.3}", p.total()), s("-metadata"), format!("title={}", p.title), s("-metadata"), s(if p.provenance["ai_generated"] == json!(false) { "comment=Made with AnyRec." } else { "comment=Contains AI-generated or AI-assisted media. See the .provenance.json file next to this video." }), s("-metadata"), format!("description={}", provenance_summary.chars().take(900).collect::<String>())]);
         let tmp_out = work.join("out.mp4");
         a.push(tmp_out.to_string_lossy().to_string());
         run(&a, &work)?;

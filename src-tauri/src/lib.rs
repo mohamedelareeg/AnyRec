@@ -1,4 +1,5 @@
 mod ai;
+mod safety;
 mod ai_tools;
 mod dxgi;
 mod fx;
@@ -560,7 +561,7 @@ fn clear_app_data(what: Vec<String>) -> Result<u64, String> {
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
     let p = std::path::PathBuf::from(&path);
-    if !p.exists() { return Err("That folder does not exist".into()); }
+    if !p.is_dir() { return Err("That folder does not exist".into()); } // folders only: opening a file could run it
     std::process::Command::new("explorer").arg(&p).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -577,10 +578,9 @@ fn disk_free() -> u64 {
 
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("only web links can be opened".into());
-    }
-    std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn().map_err(es)?;
+    let url = safety::web_url(&url)?;
+    // the protocol handler receives the link as a plain argument: no shell parses it
+    std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().map_err(es)?;
     Ok(())
 }
 
@@ -618,7 +618,7 @@ fn list_recoverable(state: State<AppState>) -> Vec<Recoverable> {
 #[tauri::command]
 async fn recover_recording(path: String, discard: bool) -> Result<String, String> {
     let p = std::path::PathBuf::from(&path);
-    if !p.starts_with(cache_dir()) {
+    if !safety::inside(&p, &cache_dir()) {
         return Err("path not allowed".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -1033,7 +1033,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            add_marker, ai_tools::ai_status, ai_tools::ai_tools, ai_tools::ai_call, ai_tools::ai_approve, ai_tools::ai_set_policy, ai_tools::ai_audit, ai_tools::ai_cost, ai_tools::ai_estop, ai_tools::ai_set_key, ai_tools::ai_set_price, ai_tools::ai_set_hosted, ai_tools::ai_get_hosted, ai_tools::social_list, ai_tools::social_schedule, ai_tools::social_cancel, ai_tools::social_approve, ai_tools::social_set_limit, ai_tools::social_plan_slots, ai_tools::social_metrics, ai_tools::film_capabilities, ai_tools::film_start, ai_tools::film_status, ai_tools::film_runs, ai_tools::film_decide, ai_tools::film_cancel, perf_live, read_perf, fx_trigger, app_info, open_path, set_autostart, launch_uninstaller, clear_app_data, read_notes, read_cursor, list_monitors, list_windows, list_audio_inputs, list_audio_outputs, set_fx, get_fx, set_keys, open_fx, close_fx, fx_get_rect, import_asset, studio_import, studio_save, studio_load, studio_list, studio_delete, studio_render, strip_path, wave_path, probe_path, whisper_status, disk_free, read_text, transcribe, write_text, open_url, list_recoverable, recover_recording, list_plugins, open_plugins_folder, detect_silence, detect_encoders, capture_preview, take_screenshot, sync_opts, start_recording, rec_status,
+            add_marker, ai_tools::ai_status, ai_tools::ai_tools, ai_tools::ai_call, ai_tools::ai_approve, ai_tools::ai_set_policy, ai_tools::ai_audit, ai_tools::ai_cost, ai_tools::ai_estop, ai_tools::ai_set_key, ai_tools::ai_set_price, ai_tools::ai_set_hosted, ai_tools::ai_get_hosted, ai_tools::social_list, ai_tools::social_schedule, ai_tools::social_cancel, ai_tools::social_approve, ai_tools::social_set_limit, ai_tools::social_plan_slots, ai_tools::social_metrics, ai_tools::agent_info, ai_tools::agent_sessions, ai_tools::agent_get, ai_tools::agent_delete, ai_tools::agent_stop, ai_tools::agent_send, ai_tools::film_capabilities, ai_tools::film_start, ai_tools::film_status, ai_tools::film_runs, ai_tools::film_decide, ai_tools::film_cancel, perf_live, read_perf, fx_trigger, app_info, open_path, set_autostart, launch_uninstaller, clear_app_data, read_notes, read_cursor, list_monitors, list_windows, list_audio_inputs, list_audio_outputs, set_fx, get_fx, set_keys, open_fx, close_fx, fx_get_rect, import_asset, studio_import, studio_save, studio_load, studio_list, studio_delete, studio_render, strip_path, wave_path, probe_path, whisper_status, disk_free, read_text, transcribe, write_text, open_url, list_recoverable, recover_recording, list_plugins, open_plugins_folder, detect_silence, detect_encoders, capture_preview, take_screenshot, sync_opts, start_recording, rec_status,
             set_paused, set_mic_muted, stop_recording, discard_recording, show_main_window, close_recorder, open_dock, dock_resize, set_pin, layer_info,
             open_overlay, close_overlay, overlay_passthrough, open_draw, close_draw, cam_open, cam_close, cam_set_style, cam_get_style,
             list_media, rename_media, delete_media, reveal_media, open_recordings_folder, save_png, probe_media, filmstrip, waveform,

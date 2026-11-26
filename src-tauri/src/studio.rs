@@ -17,9 +17,7 @@ fn studio_dir() -> PathBuf {
 
 /// Files the webview may read through the asset protocol (the recordings folder and AnyRec's data folder).
 pub fn allowed(p: &Path) -> bool {
-    let canon = |x: &Path| fs::canonicalize(x).unwrap_or_else(|_| x.to_path_buf());
-    let c = canon(p);
-    c.starts_with(canon(&media_dir())) || c.starts_with(canon(&data_dir()))
+    crate::safety::inside(p, &media_dir()) || crate::safety::inside(p, &data_dir())
 }
 
 // ------------------------------------------------------------------ importing
@@ -295,7 +293,7 @@ pub fn render(app: &AppHandle, p: Project, o: RenderOpts) -> Result<String, Stri
         return Err("The timeline is empty — add a clip first".into());
     }
     let total = clips.iter().map(|c| c.start + c.dur).fold(0.0, f64::max).max(0.1);
-    let fmt = if o.format.is_empty() { "mp4" } else { o.format.as_str() };
+    let fmt = crate::safety::export_format(&o.format)?;
     let stem = if o.name.trim().is_empty() { "Studio export".to_string() } else { media::clean_name(&o.name) };
     let out = media::unique_path(&stem, fmt);
 

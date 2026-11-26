@@ -1,0 +1,214 @@
+// AI Studio: chat with the producer agent. Left: chats. Centre: conversation and composer. Right: plan and storyboard.
+import { api, settings, saveSettings } from "../api.js";
+import { toast, $, $$, icon, esc, confirmDialog } from "../ui.js";
+import { onLeave } from "../main.js";
+import { projectFromFilm } from "../studio/fromfilm.js";
+import { markdown } from "./agent-md.js";
+
+const MODEL_NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-haiku-5-5": "Claude Haiku 5.5" };
+const TOOL_NAMES = {
+  "studio.capabilities": "Check what is connected", "film.script": "Prepare the film", "film.start": "Start a film", "film.status": "Check the film", "film.wait": "Wait for the film",
+  "media.list": "Look through your library", "media.delete": "Move recordings to the Recycle Bin", "footage.analyze": "Analyse footage", "footage.cut": "Cut footage",
+  "studio.projects": "List Studio projects", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
+};
+const IDEAS = ["Make a 30-second product intro from the files I attach", "Write a three-shot script about our new feature, then prepare the film", "Find the silent and frozen parts in my latest recording"];
+const FILE_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "aac", "flac", "ogg"];
+
+export async function renderAgent(el) {
+  el.classList.add("view-studio");
+  let chat = sessionStorage.getItem("agentChat") || null, session = null, busy = false, alive = true, files = [];
+  let live = null, approvals = new Map(), filmId = null, film = null, filmTimer = null, unlisten = null, frame = 0, info = null, status = null;
+  onLeave(() => { alive = false; clearTimeout(filmTimer); cancelAnimationFrame(frame); unlisten?.(); removeEventListener("keydown", onKey); });
+
+  el.innerHTML = `<div class="ag">
+    <aside class="ag-side"><button class="btn pri" id="agNew">${icon("plus", 15)} <span>New chat</span></button><div id="agList" class="ag-list"></div></aside>
+    <section class="ag-main">
+      <div class="ag-scroll" id="agScroll"><div class="ag-thread" id="agThread" aria-live="polite"></div></div>
+      <div class="ag-composer">
+        <div id="agBanner"></div>
+        <div class="ag-box">
+          <div class="ag-files" id="agFiles"></div>
+          <textarea id="agInput" rows="1" dir="auto" placeholder="Describe the video you want…" aria-label="Message"></textarea>
+          <div class="ag-bar">
+            <button class="ibtn" id="agAttach" title="Attach pictures, videos or audio">${icon("plus", 17)}</button>
+            <select class="sel" id="agMode" title="How much the agent may do without asking"></select>
+            <select class="sel" id="agModel" title="Model"></select>
+            <select class="sel" id="agEffort" title="Thinking effort"><option value="low">Fast</option><option value="medium">Balanced</option><option value="high">Thorough</option></select>
+            <span class="sp"></span><span class="mut" id="agCost"></span>
+            <button class="ag-send" id="agSend" title="Send (Enter)"></button>
+          </div>
+        </div>
+        <div class="ag-hint">Enter to send · Shift+Enter for a new line · Esc to stop</div>
+      </div>
+    </section>
+    <aside class="ag-right" id="agRight" hidden></aside></div>`;
+  const thread = $("#agThread", el), scroller = $("#agScroll", el), input = $("#agInput", el);
+
+  // ---------------------------------------------------------------- rendering
+  const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  const follow = (was) => { if (was) scroller.scrollTop = scroller.scrollHeight; };
+  const pretty = (v) => { try { return JSON.stringify(typeof v === "string" ? JSON.parse(v) : v, null, 2); } catch { return String(v ?? ""); } };
+  const summary = (name, input) => { const i = input || {}; return i.title || i.idea || (i.path ? String(i.path).split(/[\\/]/).pop() : "") || (i.shots ? `${i.shots.length} shots` : ""); };
+  const toolCard = ({ name, input, output, ok, ms, running, raw }) => `<details class="ag-tool ${running ? "run" : ok ? "ok" : "bad"}"><summary>
+      <span class="ag-dot">${running ? '<i class="spin sm"></i>' : icon(ok ? "check" : "warn", 14)}</span><b>${esc(TOOL_NAMES[name] || name)}</b><small>${esc(summary(name, input))}</small>
+      <span class="sp"></span><small>${running ? "working" : ok ? `${((ms || 0) / 1000).toFixed(1)} s` : "not done"}</small></summary>
+      <div class="ag-io"><small>Input</small><pre dir="ltr">${esc(running ? raw || "" : pretty(input))}</pre>${running ? "" : `<small>Result</small><pre dir="ltr">${esc(pretty(output))}</pre>`}</div></details>`;
+  function itemHtml(x) {
+    if (x.kind === "user") return `<div class="ag-user"><div dir="auto">${esc(x.text)}</div>${(x.files || []).map((f) => `<span class="ag-chip">${esc(f.id)} · ${esc(f.name)}</span>`).join("")}</div>`;
+    if (x.kind === "assistant") return `<div class="ag-ai">${markdown(x.text)}</div>`;
+    if (x.kind === "thinking") return `<details class="ag-think"><summary>Thought for ${Math.max(1, x.seconds || 0)} s</summary><div dir="auto">${markdown(x.text)}</div></details>`;
+    if (x.kind === "tool") return toolCard(x);
+    if (x.kind === "error") return `<div class="ag-err">${icon("warn", 15)}<span dir="auto">${esc(x.text)}</span></div>`;
+    return `<div class="ag-note">${esc(x.text)}</div>`;
+  }
+  function emptyHtml() {
+    return `<div class="ag-empty">${icon("sparkles", 34)}<h1>What are we making?</h1>
+      <p class="mut">Describe a video, attach your pictures, clips or voice, and the agent plans it, prepares the film and waits for your approval before producing it.</p>
+      <div class="ag-ideas">${IDEAS.map((t) => `<button data-idea="${esc(t)}">${esc(t)}</button>`).join("")}</div></div>`;
+  }
+  function drawThread() {
+    const items = session?.timeline || [];
+    thread.innerHTML = items.length || busy ? items.map(itemHtml).join("") + '<div id="agLive"></div>' : emptyHtml();
+    $$("[data-idea]", thread).forEach((b) => (b.onclick = () => { input.value = b.dataset.idea; grow(); input.focus(); }));
+    drawLive(); scroller.scrollTop = scroller.scrollHeight;
+  }
+  function drawLive() {
+    const box = $("#agLive", thread); if (!box) return;
+    if (!busy) { box.innerHTML = ""; return; }
+    const was = nearBottom();
+    const openThink = box.querySelector(".ag-think")?.open ?? true;
+    let h = "";
+    if (live?.thinking) h += `<details class="ag-think live" ${openThink ? "open" : ""}><summary><i class="spin sm"></i> Thinking… ${Math.round((Date.now() - live.since) / 1000)} s</summary><div dir="auto">${markdown(live.thinking)}</div></details>`;
+    if (live?.text) h += `<div class="ag-ai live">${markdown(live.text).replace(/((?:<\/(?:p|li|h4|code|pre|ul|ol)>)+)$/, '<span class="ag-caret"></span>$1')}</div>`;
+    for (const t of live?.tools || []) h += toolCard({ name: t.name, input: {}, raw: t.raw, running: true });
+    for (const a of approvals.values()) h += `<div class="ag-approve"><b>${esc(TOOL_NAMES[a.tool] || a.tool)}</b><p class="mut">${esc(a.reason)}</p><pre dir="ltr">${esc(pretty(a.args))}</pre><div class="row gap"><button class="btn pri sm" data-yes="${esc(a.id)}">Approve</button><button class="btn sm" data-no="${esc(a.id)}">Reject</button></div></div>`;
+    if (!h) h = `<div class="ag-wait"><i class="spin sm"></i> Working…</div>`;
+    box.innerHTML = h;
+    $$("[data-yes],[data-no]", box).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api.aiApprove(b.dataset.yes || b.dataset.no, !!b.dataset.yes); } catch (e) { toast(String(e), "err"); } }));
+    follow(was);
+  }
+  const paint = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; drawLive(); }); };
+
+  function drawRight() {
+    const side = $("#agRight", el), plan = session?.plan || [];
+    side.hidden = !plan.length && !film; if (side.hidden) return;
+    const res = film?.result, shots = film?.plan?.shots || [];
+    const media = (i) => film?.input?.media?.[i]?.visual;
+    side.innerHTML = `${plan.length ? `<div class="grp">Plan</div><ul class="ag-plan">${plan.map((s) => `<li class="${esc(s.status)}"><i></i><span dir="auto">${esc(s.title)}</span></li>`).join("")}</ul>` : ""}
+      ${film ? `<div class="grp">Storyboard · ${esc(String(film.state).replace("_", " "))}</div>
+        ${film.steps?.length ? `<div class="fsteps">${film.steps.map((s) => `<span class="fs ${esc(s.state)}">${esc(s.name)}</span>`).join("")}</div>` : ""}
+        ${film.error ? `<div class="ag-err">${esc(film.error)}</div>` : ""}
+        ${film.plan ? `<h4 dir="auto">${esc(film.plan.title)}</h4>` : ""}
+        ${shots.map((s, i) => { const p = res?.stills?.[i]?.path || media(i); return `<div class="ag-shot">${p && /\.(png|jpe?g|webp|bmp)$/i.test(p) && res ? `<img src="${esc(api.srcPath(p))}" alt="">` : `<div class="ag-ph">${icon("film", 18)}</div>`}<div><b>Shot ${i + 1}</b> <small>${s.seconds} s</small><p dir="auto">${esc(s.narration || "No narration")}</p><small dir="auto">${esc(media(i) ? media(i).split(/[\\/]/).pop() : s.visual_prompt)}</small></div></div>`; }).join("")}
+        ${film.approval ? `<div class="row gap"><button class="btn pri" id="agOk">Approve and produce</button><button class="btn" id="agNo">Reject</button></div>` : ""}
+        ${res?.out ? `<video controls preload="metadata" src="${esc(api.srcPath(res.out))}"></video>
+          ${res.qa ? `<div class="fqa ${res.qa.passed ? "ok" : "bad"}">Quality check ${res.qa.passed ? "passed" : "found issues: " + esc(res.qa.issues.join("; "))}</div>` : ""}
+          <div class="row gap wrap"><button class="btn pri sm" id="agStudio">Open in Studio</button><button class="btn sm" id="agFolder">Show in folder</button></div>` : ""}` : ""}`;
+    $("#agOk", side)?.addEventListener("click", () => decide(true));
+    $("#agNo", side)?.addEventListener("click", () => decide(false));
+    $("#agStudio", side)?.addEventListener("click", async () => { try { const p = projectFromFilm(res); await api.studioSave(p.id, p); sessionStorage.setItem("studioOpen", p.id); location.hash = "#/studio"; } catch (e) { toast(String(e), "err"); } });
+    $("#agFolder", side)?.addEventListener("click", () => api.openPath?.(res.out.replace(/[^\\/]+$/, "")));
+  }
+  async function decide(ok) { try { await api.filmDecide(filmId, film.approval.id, ok); await watchFilm(filmId); } catch (e) { toast(String(e), "err"); } }
+  async function watchFilm(id) {
+    filmId = id; clearTimeout(filmTimer);
+    const next = await api.filmStatus(id); if (!alive || filmId !== id) return;
+    const changed = JSON.stringify([next.state, next.steps, next.approval, !!next.result]) !== JSON.stringify([film?.state, film?.steps, film?.approval, !!film?.result]) || !film;
+    film = next.error === "unknown run" ? null : next; if (changed) drawRight();
+    if (film && ["running", "pending", "waiting_approval"].includes(film.state)) filmTimer = setTimeout(() => watchFilm(id).catch(() => {}), 1500);
+  }
+  const findFilm = (items) => { for (let i = items.length - 1; i >= 0; i--) { const x = items[i]; if (x.kind === "tool" && x.ok && /^film\./.test(x.name)) { try { const id = JSON.parse(x.output).runId || x.input?.runId; if (id) return id; } catch { if (x.input?.runId) return x.input.runId; } } } return null; };
+
+  // ---------------------------------------------------------------- composer
+  function grow() { input.style.height = "auto"; input.style.height = `${Math.min(200, input.scrollHeight)}px`; syncSend(); }
+  function syncSend() {
+    const b = $("#agSend", el);
+    b.classList.toggle("stop", busy); b.title = busy ? "Stop (Esc)" : "Send (Enter)";
+    b.innerHTML = busy ? '<i class="ag-sq"></i>' : icon("right", 17);
+    b.disabled = !busy && (!info?.connected || (!input.value.trim() && !files.length));
+    $("#agCost", el).textContent = session?.tokens ? `${Math.round(session.tokens / 1000)}k tokens${session.usd ? ` · $${session.usd.toFixed(3)}` : ""}` : "";
+  }
+  function drawFiles() {
+    $("#agFiles", el).innerHTML = files.map((f, i) => `<span class="ag-chip">${esc(f.split(/[\\/]/).pop())}<button data-rf="${i}" title="Remove">×</button></span>`).join("");
+    $$("[data-rf]", el).forEach((b) => (b.onclick = () => { files.splice(+b.dataset.rf, 1); drawFiles(); }));
+    syncSend();
+  }
+  function drawBanner() {
+    const b = $("#agBanner", el);
+    if (!info.connected) b.innerHTML = `<div class="ag-banner"><span>The agent needs your Anthropic API key before it can chat.</span><button class="btn pri sm" data-sec="aicore">Add the key</button><button class="btn sm" data-sec="films">Make a film without AI</button></div>`;
+    else if (!info.priced.includes($("#agModel", el).value)) b.innerHTML = `<div class="ag-banner"><span>No price is set for this model, so costs show as zero and spend caps cannot protect you.</span><button class="btn sm" data-sec="aicore">Set prices</button></div>`;
+    else if (status?.policy.mode === "assistant") b.innerHTML = `<div class="ag-banner"><span>Read-only mode: the agent can look and advise, but not create or change anything.</span></div>`;
+    else b.innerHTML = "";
+    $$("[data-sec]", b).forEach((x) => (x.onclick = () => { sessionStorage.setItem("setsec", x.dataset.sec); location.hash = "#/settings"; }));
+  }
+  async function submit() {
+    if (busy) return api.agentStop(chat);
+    const text = input.value.trim(); if (!info.connected || (!text && !files.length)) return;
+    const sent = files.slice();
+    busy = true; live = null; session ??= { timeline: [] }; syncSend();
+    if (!session.timeline.length) drawThread();
+    try {
+      chat = await api.agentSend(chat, text, sent, $("#agModel", el).value, $("#agEffort", el).value);
+      sessionStorage.setItem("agentChat", chat); input.value = ""; files = []; drawFiles(); grow();
+    } catch (e) { busy = false; toast(String(e), "err"); drawThread(); syncSend(); }
+  }
+
+  // ---------------------------------------------------------------- events from the agent
+  function onEvent(e) {
+    if (!alive) return;
+    if (chat && e.chat !== chat) { if (e.type === "done") drawList(); return; }
+    chat ??= e.chat;
+    if (e.type === "item") { session ??= { timeline: [] }; session.timeline.push(e.item); const was = nearBottom(); const slot = $("#agLive", thread);
+      if (!slot) drawThread(); else { slot.insertAdjacentHTML("beforebegin", itemHtml(e.item)); if (e.item.kind === "thinking" && live) live.thinking = ""; if (e.item.kind === "assistant" && live) live.text = ""; if (e.item.kind === "tool" && live) live.tools = live.tools.filter((t) => t.id !== e.item.id); paint(); follow(was); }
+      const f = findFilm([e.item]); if (f) watchFilm(f).catch(() => {}); }
+    else if (e.type === "turn_start") { busy = true; live = { thinking: "", text: "", tools: [], since: Date.now() }; syncSend(); paint(); }
+    else if (e.type === "thinking" && live) { live.thinking += e.delta; paint(); }
+    else if (e.type === "text" && live) { live.text += e.delta; paint(); }
+    else if (e.type === "tool_start" && live) { if (e.name !== "plan_update") live.tools.push({ id: e.id, name: e.name, raw: "" }); paint(); }
+    else if (e.type === "tool_input" && live) { const t = live.tools.find((x) => x.id === e.id); if (t) { t.raw += e.delta; paint(); } }
+    else if (e.type === "approval") { approvals.set(e.id, e); paint(); }
+    else if (e.type === "approval_done") { approvals.delete(e.id); paint(); }
+    else if (e.type === "plan") { session ??= { timeline: [] }; session.plan = e.steps; drawRight(); }
+    else if (e.type === "usage") { if (session) { session.usd = e.usd; session.tokens = e.tokens; } syncSend(); }
+    else if (e.type === "done") { busy = false; live = null; approvals.clear(); open(chat).catch(() => {}); drawList(); }
+  }
+
+  async function drawList() {
+    const list = await api.agentSessions(); if (!alive) return;
+    $("#agList", el).innerHTML = list.map((s) => `<div class="ag-item ${s.id === chat ? "on" : ""}" data-chat="${esc(s.id)}"><span dir="auto">${esc(s.title)}</span><button data-del="${esc(s.id)}" title="Delete chat">${icon("trash", 13)}</button></div>`).join("");
+    $$("[data-chat]", el).forEach((d) => (d.onclick = (ev) => { if (!ev.target.closest("[data-del]")) open(d.dataset.chat); }));
+    $$("[data-del]", el).forEach((b) => (b.onclick = async () => { if (await confirmDialog("Delete chat?", "The conversation is removed. Films and files it made are kept.")) { await api.agentDelete(b.dataset.del); if (chat === b.dataset.del) open(null); drawList(); } }));
+  }
+  async function open(id) {
+    clearTimeout(filmTimer); film = null; filmId = null; approvals.clear(); live = null;
+    const got = id ? await api.agentGet(id) : null; if (!alive) return;
+    session = got?.session || null; chat = session ? id : null; busy = !!got?.running;
+    if (chat) sessionStorage.setItem("agentChat", chat); else sessionStorage.removeItem("agentChat");
+    drawThread(); drawRight(); syncSend(); drawList();
+    const f = findFilm(session?.timeline || []); if (f) watchFilm(f).catch(() => {});
+  }
+  function onKey(e) { if (e.key === "Escape" && busy && !document.querySelector(".overlay")) api.agentStop(chat); }
+
+  $("#agNew", el).onclick = () => { open(null); input.focus(); };
+  $("#agSend", el).onclick = submit;
+  input.oninput = grow;
+  input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } };
+  $("#agAttach", el).onclick = async () => { const f = await api.pickFile([{ name: "Media", extensions: FILE_TYPES }], true); if (!f) return; for (const x of [].concat(f)) { const p = typeof x === "string" ? x : x.path; if (!files.includes(p)) files.push(p); } drawFiles(); };
+  addEventListener("keydown", onKey);
+
+  [info, status] = await Promise.all([api.agentInfo(), api.aiStatus()]);
+  if (!alive) return;
+  $("#agModel", el).innerHTML = info.models.map((m) => `<option value="${m}">${MODEL_NAMES[m] || m}</option>`).join("");
+  $("#agModel", el).value = info.models.includes(settings.agentModel) ? settings.agentModel : info.models[0];
+  $("#agEffort", el).value = settings.agentEffort || "medium";
+  $("#agModel", el).onchange = (e) => { settings.agentModel = e.target.value; saveSettings("agentModel"); drawBanner(); };
+  $("#agEffort", el).onchange = (e) => { settings.agentEffort = e.target.value; saveSettings("agentEffort"); };
+  $("#agMode", el).innerHTML = [["assistant", "Read only"], ["approval", "Ask first"], ["supervised", "Supervised"], ["autonomous", "Autonomous"]].map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+  $("#agMode", el).value = status.policy.mode;
+  $("#agMode", el).onchange = async (e) => { try { status.policy = { ...status.policy, mode: e.target.value }; await api.aiSetPolicy(status.policy); drawBanner(); } catch (err) { toast(String(err), "err"); } };
+  drawBanner();
+  unlisten = await api.on("agent-event", onEvent);
+  if (!alive) return unlisten();
+  await open(chat);
+  input.focus();
+}

@@ -1,0 +1,28 @@
+// UI TEST ONLY: replays scripted agent events into the live AI Studio view to check streaming rendering. No model is involved.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const T = window.__TAURI__, q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
+const log = []; const ok = (n, v, x = "") => log.push((v ? "PASS " : "FAIL ") + n + (x ? " :: " + x : ""));
+const send = async (e) => { await T.event.emit("agent-event", { chat: "ui-test", ...e }); await sleep(120); };
+location.hash = "#/record"; await sleep(300); sessionStorage.removeItem("agentChat"); location.hash = "#/agent"; for (let i = 0; i < 40 && !q("#agModel option"); i++) await sleep(200); await sleep(1000);
+await send({ type: "item", item: { kind: "user", text: "Make a short intro (UI test)", files: [{ id: "a1", name: "logo.png" }] } });
+await send({ type: "plan", steps: [{ title: "Check what is connected", status: "done" }, { title: "Write the script", status: "active" }, { title: "Prepare the film", status: "pending" }] });
+await send({ type: "turn_start" });
+await send({ type: "thinking", delta: "The user wants a short intro. " });
+await sleep(200);
+ok("thinking streams open", !!q(".ag-think.live[open]") && /short intro/.test(q(".ag-think.live").innerText));
+await send({ type: "text", delta: "I will **check** what is connected." });
+ok("reply streams as formatted text", q("#agLive .ag-ai b")?.innerText === "check");
+await send({ type: "tool_start", id: "t1", name: "film.script" });
+await send({ type: "tool_input", id: "t1", delta: '{"title":"Intro"' });
+ok("a running tool card shows its input", !!q(".ag-tool.run") && /Intro/.test(q(".ag-tool.run pre").textContent));
+await send({ type: "approval", id: "none", tool: "film.script", reason: "Write action needs your approval", args: { title: "Intro" } });
+ok("approval appears inline with both choices", !!q("[data-yes]") && !!q("[data-no]"));
+await send({ type: "approval_done", id: "none", ok: true });
+await send({ type: "item", item: { kind: "thinking", text: "The user wants a short intro.", seconds: 3 } });
+await send({ type: "item", item: { kind: "assistant", text: "I will **check** what is connected." } });
+await send({ type: "item", item: { kind: "tool", id: "t1", name: "film.script", input: { title: "Intro" }, output: '{"ok":true}', ok: true, ms: 420 } });
+ok("finished items replace the live ones (no duplicates)", qa(".ag-ai").length === 1 && qa(".ag-tool").length === 1 && qa(".ag-think").length === 1, `${qa(".ag-ai").length}/${qa(".ag-tool").length}/${qa(".ag-think").length}`);
+ok("plan checklist shown", qa(".ag-plan li").length === 3 && !q("#agRight").hidden);
+await send({ type: "usage", usd: 0.012, tokens: 4200 });
+ok("usage shown", /4k tokens/.test(q("#agCost").textContent));
+return log;

@@ -1,4 +1,5 @@
 // Settings hub: searchable sections for recording defaults, audio, camera, brand, shortcuts, appearance, storage and backup.
+import { projectFromFilm } from "../studio/fromfilm.js";
 import { api, settings, saveSettings } from "../api.js";
 import { $, $$, toast, icon, fmtSize, esc, confirmDialog, promptDialog } from "../ui.js";
 import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfile, SOCIALS, VARIABLES, tokenMap, configIssues, BRAND_DEFAULT } from "../profiles.js";
@@ -256,6 +257,39 @@ export async function renderSettings(el) {
     };
   }
   let filmRun = null, filmTimer = null;
+  // the "own script and media" form survives re-renders of the panel
+  const mine = { title: "", language: "en", music: "", shots: [{ narration: "", seconds: "", visual: "", audio: "", visual_prompt: "" }] };
+  const base = (p) => p.split(/[\\/]/).pop();
+  const ownForm = () => `<div class="sg">My own script and media</div>
+      <p class="mut">No AI service is needed. Give each shot a picture or video, and either type the narration (a Windows voice reads it) or choose your own recording. A video shot with no narration keeps its own sound.</p>
+      ${row("Title", "", `<input class="in" id="otitle" style="width:320px" value="${esc(mine.title)}">`)}
+      ${mine.shots.map((s, i) => `<div class="fshot" data-i="${i}"><b>Shot ${i + 1}</b>
+        <textarea class="in" data-o="narration" rows="2" placeholder="Narration and subtitle (optional)">${esc(s.narration)}</textarea>
+        <input class="in" data-o="visual_prompt" placeholder="Image description (only when no file is chosen)" value="${esc(s.visual_prompt)}">
+        <div class="row gap wrap"><button class="btn sm" data-pick="visual">Picture or video</button><small>${s.visual ? esc(base(s.visual)) : ""}</small>
+          <button class="btn sm" data-pick="audio">Voice recording</button><small>${s.audio ? esc(base(s.audio)) : ""}</small>
+          <input class="in" type="number" min="1" data-o="seconds" placeholder="seconds" value="${esc(String(s.seconds))}" style="width:100px">
+          ${mine.shots.length > 1 ? `<button class="btn sm" data-rm="${i}">Remove</button>` : ""}</div></div>`).join("")}
+      <div class="row gap wrap" style="margin:8px 0"><button class="btn sm" id="oadd">Add shot</button><button class="btn sm" id="omusic">Background music</button><small>${mine.music ? esc(base(mine.music)) : ""}</small><button class="btn pri" id="ostart">Prepare film</button></div>`;
+  function bindOwn(box) {
+    const pick = async (exts) => { const f = await api.pickFile([{ name: "Media", extensions: exts }]); return !f ? "" : typeof f === "string" ? f : f.path; };
+    const t = $("#otitle", box); t.oninput = () => (mine.title = t.value);
+    $$(".fshot", box).forEach((d) => {
+      const s = mine.shots[+d.dataset.i];
+      $$("[data-o]", d).forEach((x) => (x.oninput = () => (s[x.dataset.o] = x.value)));
+      $$("[data-pick]", d).forEach((b) => (b.onclick = async () => { const k = b.dataset.pick; const f = await pick(k === "visual" ? ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "mkv", "avi", "webm", "m4v"] : ["mp3", "wav", "m4a", "aac", "flac", "ogg"]); if (f) { s[k] = f; renderFilms(); } }));
+    });
+    $$("[data-rm]", box).forEach((b) => (b.onclick = () => { mine.shots.splice(+b.dataset.rm, 1); renderFilms(); }));
+    $("#oadd", box).onclick = () => { mine.shots.push({ narration: "", seconds: "", visual: "", audio: "", visual_prompt: "" }); renderFilms(); };
+    $("#omusic", box).onclick = async () => { const f = await pick(["mp3", "wav", "m4a", "aac", "flac", "ogg"]); if (f) { mine.music = f; renderFilms(); } };
+    $("#ostart", box).onclick = async () => {
+      try {
+        const script = { title: mine.title, shots: mine.shots.map((s) => ({ narration: s.narration, visual_prompt: s.visual_prompt, seconds: +s.seconds || 0 })) };
+        filmRun = await api.filmStartOwn($("#flang", box).value || "en", script, mine.shots.map((s) => ({ visual: s.visual, audio: s.audio })), mine.music);
+        renderFilms();
+      } catch (e) { toast(String(e), "err"); }
+    };
+  }
   async function renderFilms() {
     const box = $("#films", el); if (!box) return;
     clearTimeout(filmTimer);
@@ -283,11 +317,12 @@ export async function renderSettings(el) {
       ${row("Shots", "1 to 12", `<input class="in" type="number" id="fshots" min="1" max="12" value="3" style="width:80px">`)}
       ${row("Narration language", "Windows voices installed: " + (caps.voices.map((v) => esc(v.culture)).join(", ") || "none"), `<input class="in" id="flang" value="en" style="width:80px">`)}
       <div class="rowa"><button class="btn pri" id="fstart" ${caps.canRunFully ? "" : "disabled"}>Write script</button>${caps.canRunFully ? "" : `<span class="mut"> Missing: ${esc(caps.missing.join(", "))}. Production cannot start until the language model and image generator are connected.</span>`}</div>
+      ${ownForm()}
       ${run ? `<div class="sg">Current film · ${esc(run.state.replace("_", " "))}${run.spentUsd ? ` · $${run.spentUsd.toFixed(2)} spent` : ""}</div>${stepsHtml}
         ${run.error ? `<div class="ferr">${esc(run.error)}</div>` : ""}
         ${plan ? `<div class="fplan"><h4>${esc(plan.title)}</h4><p>${esc(plan.logline)}</p>${plan.shots.map((sh, i) => `<div><b>Shot ${i + 1}</b> <small>${sh.seconds}s</small><p>${esc(sh.narration)}</p><small>${esc(sh.visual_prompt)}</small></div>`).join("")}</div>` : ""}
         ${run.approval ? `<div class="rowa"><button class="btn pri" id="fok">Approve and produce</button><button class="btn" id="fno">Reject</button><span class="mut"> ${esc(run.approval.action)}</span></div>` : ""}
-        ${res?.out ? `<div class="fdone"><b>Finished</b> ${esc(res.out)}<div class="rowa"><button class="btn sm" id="fopen">Show in folder</button></div>
+        ${res?.out ? `<div class="fdone"><b>Finished</b> ${esc(res.out)}<div class="rowa"><button class="btn pri sm" id="fstudio">Open in Studio</button> <button class="btn sm" id="fopen">Show in folder</button></div>
            ${res.qa ? `<div class="fqa ${res.qa.passed ? "ok" : "bad"}">Quality check ${res.qa.passed ? "passed" : "found issues"}: ${res.qa.seconds.toFixed(1)} s, ${res.qa.lufs?.toFixed(1)} LUFS${res.qa.issues.length ? " · " + esc(res.qa.issues.join("; ")) : ""}</div>` : ""}
            ${(res.notes || []).map((n) => `<div class="mut">• ${esc(n)}</div>`).join("")}
            <div class="mut">Marked as AI-generated in the file metadata and a provenance sidecar. C2PA signing is not implemented yet.</div></div>` : ""}
@@ -305,6 +340,8 @@ export async function renderSettings(el) {
     $("#fok", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, true); renderFilms(); });
     $("#fno", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, false); renderFilms(); });
     $("#fcancel", box)?.addEventListener("click", async () => { await api.filmCancel(filmRun); renderFilms(); });
+    bindOwn(box);
+    $("#fstudio", box)?.addEventListener("click", async () => { try { const p = projectFromFilm(res); await api.studioSave(p.id, p); sessionStorage.setItem("studioOpen", p.id); location.hash = "#/studio"; } catch (e) { toast(String(e), "err"); } });
     $("#fopen", box)?.addEventListener("click", () => api.openPath?.(res.out.replace(/[^\\/]+$/, "")));
     $$("[data-run]", box).forEach((d) => (d.onclick = () => { filmRun = d.dataset.run; renderFilms(); }));
     if (run && ["running", "pending"].includes(run.state)) filmTimer = setTimeout(() => { if ($("#films", el)) renderFilms(); }, 2500);

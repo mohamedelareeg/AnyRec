@@ -47,8 +47,28 @@ pub fn register(core: &Core) {
     ));
     core.tools.register(Tool::new("film.start", "Start an AI film from an idea: writes the script and shot list, then waits for the user's approval before any paid generation. Fails with CapabilityUnavailable when no image provider is connected.", SideEffect::Spend,
         json!({"type": "object", "required": ["idea"], "properties": {"idea": {"type": "string"}, "language": {"type": "string"}, "shots": {"type": "integer", "minimum": 1, "maximum": 12}}}),
-        |_, a| film_start(a["idea"].as_str().unwrap_or_default().into(), a["language"].as_str().map(String::from), a["shots"].as_u64().map(|n| n as u32), None).map(|id| json!({"runId": id})),
+        |_, a| film_start(a["idea"].as_str().unwrap_or_default().into(), a["language"].as_str().map(String::from), a["shots"].as_u64().map(|n| n as u32), None, None, None, None).map(|id| json!({"runId": id})),
     ));
+    core.tools.register(Tool::new("studio.capabilities", "What this PC can do right now: script writing, image / video generation, voices, music, and what is missing.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(film_capabilities())));
+    core.tools.register(Tool::new("film.script", "Prepare a film from a script you write together with the user. Each shot needs a picture (an attached file id) or a visual_prompt (needs an image provider); narration is read by a Windows voice unless a voice recording is attached. The film then waits for the user's approval in the storyboard panel.", SideEffect::Write,
+        json!({"type": "object", "required": ["title", "shots"], "properties": {"title": {"type": "string"}, "language": {"type": "string"}, "music": {"type": "string"}, "shots": {"type": "array", "items": {"type": "object", "properties": {"narration": {"type": "string"}, "visual_prompt": {"type": "string"}, "seconds": {"type": "number"}, "picture": {"type": "string"}, "voice": {"type": "string"}}}}}}),
+        |core, a| {
+            let shots = a["shots"].as_array().cloned().unwrap_or_default();
+            // only files the user attached to a chat, or files already inside AnyRec's folders
+            for p in shots.iter().flat_map(|x| [&x["picture"], &x["voice"]]).chain([&a["music"]]).filter_map(|v| v.as_str()).filter(|p| !p.is_empty()) {
+                if core.db.kv_get(&format!("attached:{p}")).is_none() && !crate::studio::allowed(std::path::Path::new(p)) { return Err(format!("path not allowed: {p}")); }
+            }
+            let media: Vec<Value> = shots.iter().map(|x| json!({"visual": x["picture"].as_str().unwrap_or(""), "audio": x["voice"].as_str().unwrap_or("")})).collect();
+            // outside the agent (MCP), only files already inside AnyRec's folders may be used
+            let script = json!({"title": a["title"], "shots": shots});
+            film_start(String::new(), a["language"].as_str().map(String::from), None, None, Some(script), Some(json!(media)), a["music"].as_str().map(String::from)).map(|id| json!({"runId": id, "next": "waiting for the user's approval in the storyboard panel"}))
+        },
+    ));
+    core.tools.register(Tool::new("film.wait", "Wait up to 120 seconds for a film run to finish or to need the user, then return its status.", SideEffect::Read, json!({"type": "object", "required": ["runId"], "properties": {"runId": {"type": "string"}}}), |_, a| {
+        let id = a["runId"].as_str().unwrap_or_default().to_string();
+        for _ in 0..240 { let s = film_status(id.clone()); if s["state"] != "running" && s["state"] != "pending" { return Ok(s); } if perm::is_stopped() { break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
+        Ok(film_status(id))
+    }));
     core.tools.register(Tool::new("film.status", "State, steps, plan, spend and result of a film run.", SideEffect::Read, json!({"type": "object", "required": ["runId"], "properties": {"runId": {"type": "string"}}}), |_, a| Ok(film_status(a["runId"].as_str().unwrap_or_default().into()))));
     core.tools.register(Tool::new("social.list", "The publishing calendar with each post's state.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(social_list())));
     core.tools.register(Tool::new("social.schedule", "Add a post to the calendar (nothing is posted now; publishing is checked against permissions, the allow-list and daily limits when it is due).", SideEffect::Write,
@@ -123,7 +143,7 @@ pub fn ai_audit(limit: Option<i64>) -> Value {
 #[tauri::command]
 pub fn ai_cost(limit: Option<i64>) -> Value { json!(ledger::recent(&ai::core().db, limit.unwrap_or(30))) }
 #[tauri::command]
-pub fn ai_estop(on: bool) { perm::emergency_stop(on); }
+pub fn ai_estop(on: bool) -> Result<(), String> { ai::core().set_stopped(on) }
 #[tauri::command]
 pub fn ai_set_key(name: String, value: String) -> Result<(), String> {
     if !["anthropic", "image", "tts"].contains(&name.as_str()) { return Err("unknown provider".into()); }
@@ -145,20 +165,52 @@ pub fn film_capabilities() -> Value {
 }
 
 fn film_drive(run: String) {
-    std::thread::spawn(move || { let _ = ai::core().engine.run(&run); });
+    let c = ai::core();
+    c.engine.heartbeat(&run, ai::db::now()); // claimed before the thread starts, so it is not picked up twice
+    std::thread::spawn(move || {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (d, r) = (done.clone(), run.clone());
+        let beat = std::thread::spawn(move || while !d.load(std::sync::atomic::Ordering::SeqCst) { c.engine.heartbeat(&r, ai::db::now()); std::thread::park_timeout(std::time::Duration::from_secs(5)); });
+        let _ = c.engine.run(&run);
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        beat.thread().unpark();
+    });
+}
+
+/// Pick up films whose process disappeared part-way (app closed or crashed). Finished steps are not repeated.
+fn resume_orphans() {
+    let c = ai::core();
+    if c.stopped() { return; }
+    for run in c.engine.orphaned(ai::db::now(), 30) { film_drive(run); }
 }
 
 /// Start a film: runs the plan step and stops at the approval gate. Refuses when a required capability is missing - nothing is faked.
+/// With the user's own `script` no language model is needed; shots with their own picture/video need no image provider.
 #[tauri::command]
-pub fn film_start(idea: String, language: Option<String>, shots: Option<u32>, bible: Option<Value>) -> Result<String, String> {
+pub fn film_start(idea: String, language: Option<String>, shots: Option<u32>, bible: Option<Value>, script: Option<Value>, media: Option<Value>, music: Option<String>) -> Result<String, String> {
     let c = ai::core();
     if c.policy().mode == perm::Mode::Assistant { return Err("Assistant mode is read-only: switch to Approval mode to create films.".into()); }
     if perm::is_stopped() { return Err("emergency stop is active".into()); }
-    if idea.trim().is_empty() { return Err("write an idea first".into()); }
+    if script.is_none() && idea.trim().is_empty() { return Err("write an idea first".into()); }
+    let count = script.as_ref().and_then(|s| s["shots"].as_array().map(|a| a.len() as u32)).unwrap_or_else(|| shots.unwrap_or(3).clamp(1, 12));
+    let mut input = ai::film::input_with_bible(idea.trim(), &language.unwrap_or_else(|| "en".into()), count, bible.unwrap_or(json!({})));
+    if let Some(m) = media { input["media"] = m; }
+    if let Some(m) = music.filter(|m| !m.is_empty()) { input["music_file"] = json!(m); }
     let p = ai::capabilities::Providers::detect();
-    let need: Vec<&str> = [("language model", p.llm.is_none()), ("image", p.image.is_none())].iter().filter(|(_, m)| *m).map(|(n, _)| *n).collect();
+    let mut need: Vec<&str> = vec![];
+    if let Some(s) = script {
+        ai::film::user_plan(&s, &input)?; // refuse a bad script before anything is created
+        for i in 0..count as usize {
+            for f in ["visual", "audio"] { if let Some(path) = input["media"][i][f].as_str().filter(|x| !x.is_empty()) { if !std::path::Path::new(path).is_file() { return Err(format!("file not found: {path}")); } } }
+        }
+        if p.image.is_none() && (0..count as usize).any(|i| input["media"][i]["visual"].as_str().map_or(true, str::is_empty)) { need.push("image"); }
+        if input["idea"] == json!("") { input["idea"] = json!(s["title"].as_str().unwrap_or("My film")); }
+        input["script"] = s;
+    } else {
+        if p.llm.is_none() { need.push("language model"); }
+        if p.image.is_none() { need.push("image"); }
+    }
     if !need.is_empty() { return Err(format!("CapabilityUnavailable: missing {}. A film cannot be produced without them; nothing was started.", need.join(" and "))); }
-    let input = ai::film::input_with_bible(idea.trim(), &language.unwrap_or_else(|| "en".into()), shots.unwrap_or(3).clamp(1, 12), bible.unwrap_or(json!({})));
     let id = c.engine.start(ai::film::WORKFLOW, &input)?;
     film_drive(id.clone());
     Ok(id)
@@ -232,6 +284,42 @@ pub fn start_scheduler() {
     std::thread::spawn(|| loop {
         std::thread::sleep(std::time::Duration::from_secs(30));
         let c = ai::core();
+        resume_orphans();
         let _ = ai::social::tick(&c.db, &c.policy(), ai::db::now(), &std::collections::HashMap::new());
     });
+}
+
+// ---- The agent chat ----
+#[tauri::command]
+pub fn agent_info() -> Value { json!({"connected": secrets::exists("anthropic") || std::env::var("ANTHROPIC_API_KEY").is_ok(), "models": ai::agent::MODELS, "priced": ai::agent::MODELS.iter().filter(|m| provider::price_for(&ai::core().db, m).is_some()).collect::<Vec<_>>()}) }
+#[tauri::command]
+pub fn agent_sessions() -> Value { json!(ai::agent::sessions(ai::core())) }
+#[tauri::command]
+pub fn agent_get(id: String) -> Value { json!({"session": ai::agent::load(ai::core(), &id), "running": ai::agent::is_running(&id)}) }
+#[tauri::command]
+pub fn agent_delete(id: String) { ai::agent::stop(&id); ai::agent::delete(ai::core(), &id) }
+#[tauri::command]
+pub fn agent_stop(id: String) { ai::agent::stop(&id) }
+/// Start working on a message in the background; progress arrives as `agent-event`. Returns the chat id.
+#[tauri::command]
+pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files: Vec<String>, model: String, effort: String) -> Result<String, String> {
+    use tauri::Emitter;
+    if !ai::agent::MODELS.contains(&model.as_str()) { return Err("unknown model".into()); }
+    if !["low", "medium", "high"].contains(&effort.as_str()) { return Err("unknown effort".into()); }
+    if text.trim().is_empty() && files.is_empty() { return Err("write a message first".into()); }
+    for f in &files { if !std::path::Path::new(f).is_file() { return Err(format!("file not found: {f}")); } }
+    let llm = ClaudeLlm::new(&model);
+    ai::provider::Llm::health(&llm).map_err(|e| e.msg)?;
+    let mut session = id.and_then(|i| ai::agent::load(ai::core(), &i)).filter(|s| s.is_object()).unwrap_or_else(ai::agent::new_session);
+    let chat = session["id"].as_str().unwrap_or_default().to_string();
+    let cancel = ai::agent::begin(&chat).ok_or("this chat is still working")?;
+    let out = chat.clone();
+    std::thread::spawn(move || {
+        let emit = |mut e: Value| { e["chat"] = json!(chat); let _ = app.emit("agent-event", e); };
+        let run = ai::agent::Run { core: ai::core(), llm: &llm, model, effort, cancel, emit: &emit, approval_timeout: std::time::Duration::from_secs(900) };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.send(&mut session, &text, &files))).unwrap_or_else(|_| Err("the agent stopped unexpectedly".into()));
+        ai::agent::end(&chat);
+        emit(json!({"type": "done", "error": result.err()}));
+    });
+    Ok(out)
 }

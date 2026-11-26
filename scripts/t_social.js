@@ -5,7 +5,7 @@ const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelect
 const log = []; const ok = (n, v) => log.push((v ? "PASS " : "FAIL ") + n);
 
 const st = await inv("ai_status");
-ok("11 tools registered (adds footage.*, film.*, social.*)", st.tools === 11);
+ok("14 tools registered (adds footage.*, film.*, social.*)", st.tools === 14);
 const names = (await inv("ai_tools")).map((t) => t.name);
 ok("film/social/footage tools present", ["film.start", "film.status", "social.list", "social.schedule", "footage.analyze", "footage.cut"].every((n) => names.includes(n)));
 let e1 = null; try { await inv("social_schedule", { platform: "youtube", account: "@x", title: "t", caption: "", assetPath: "C:/definitely/missing.mp4", privacy: null, scheduled: 1 }); } catch (e) { e1 = String(e); }
