@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["packs", "Plugin packs", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["packs", "Plugin packs", "layers"], ["auto2", "Autonomy", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -155,6 +155,7 @@ export async function renderSettings(el) {
     autos: () => `<h2>Automations</h2><p class="sd">Run steps on a schedule or when something happens. Each run becomes a task, and your permission mode still applies. Every automation starts off: check its dry run, then switch it on. It only runs while AnyRec is open, and missed times are skipped.</p><div id="autobox"><div class="mut">Loading…</div></div>`,
     notify: () => `<h2>Notifications</h2><p class="sd">Approvals, failures and finished work appear under the bell. Windows alerts and a webhook are off until you choose them. A webhook message says what happened, never the title or file name.</p><div id="notifybox"><div class="mut">Loading…</div></div>`,
     packs: () => `<h2>Plugin packs</h2><p class="sd">A pack adds skills, rules, agents and automations together, and contains no code. You see what it adds before installing. Everything arrives switched off, and removing a pack removes all of it.</p><div id="packsbox"><div class="mut">Loading…</div></div>`,
+    auto2: () => `<h2>Autonomy</h2><p class="sd">What is happening, what is waiting for you, what ran without a click, and what the agent has proposed to change. All of it comes from AnyRec's own records.</p><div id="autonomybox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div id="hub" class="hub"></div>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
@@ -203,6 +204,7 @@ export async function renderSettings(el) {
     if (sec === "autos" && !q) renderAutos();
     if (sec === "notify" && !q) renderNotify();
     if (sec === "packs" && !q) renderPacks();
+    if (sec === "auto2" && !q) renderAutonomy();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -426,6 +428,31 @@ export async function renderSettings(el) {
       r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(async () => { const p = await api.packEnable(name, on); if (p.length) toast(p.join("; "), "err"); else if (on) toast("On. Its automations stay off until you enable them.", "ok"); }); };
       r.querySelector("[data-prm]").onclick = async () => { if (await confirmDialog("Remove pack?", `Everything ${name} added is removed, including changes you made to it.`, "Remove")) run(() => api.packRemove(name)); };
     });
+  }
+  async function renderAutonomy() {
+    const d = await api.autonomyView(); const box = $("#autonomybox", el); if (!box) return;
+    const w = d.world, need = w.needsYou, work = w.work, when = (t) => new Date(t * 1000).toLocaleString();
+    const lines = (list, f) => list.length ? list.slice(0, 8).map((x) => `<small dir="auto">• ${esc(f(x))}</small>`).join("") : "";
+    const card = (title, n, body) => `<div class="hubc ${n ? "look" : ""}"><b>${title}</b><span>${n}</span>${body}</div>`;
+    box.innerHTML = `
+      ${row("Pause everything that runs on its own", "Automations, the task runner and the publishing scheduler. Your own actions and chats keep working.", tog("apause", d.today.paused))}
+      <div class="hub">
+        ${card("Waiting for you", need.approvals.length + need.tasksWaiting.length + need.yourSteps.length, lines([...need.approvals, ...need.tasksWaiting, ...need.yourSteps], (x) => x.title || x.action))}
+        ${card("Running", work.running.length, lines(work.running, (x) => x.title))}
+        ${card("Failed", work.failed.length, lines(work.failed, (x) => x.title + (x.why ? ": " + x.why : "")))}
+        ${card("Risks", w.risks.length, lines(w.risks, (x) => x))}
+      </div>
+      <div class="sg">Ran without a click</div>
+      <div class="aiaudit">${d.week.byActor.length ? d.week.byActor.map((a) => `<div><b>${esc(a.actor)}</b><em>${a.ran} ran</em><small>7 days: ${a.asked} asked first · ${a.refused} refused · ${a.failed} failed</small></div>`).join("") : '<div class="mut">Nothing in the last 7 days.</div>'}</div>
+      <p class="mut">Spent today $${d.today.spentUsd.toFixed(2)} · last 7 days $${d.week.spentUsd.toFixed(2)}</p>
+      ${d.today.actions.length ? `<div class="aiaudit">${d.today.actions.map((a) => `<div class="${esc(a.decision)}"><span>${when(a.ts)}</span><b>${esc(a.tool)}</b><em>${esc(a.decision)}</em><small>${esc(a.actor)}${a.reason ? " · " + esc(a.reason) : ""}</small></div>`).join("")}</div>` : ""}
+      <div class="sg">Changes proposed to how AnyRec behaves (7 days)</div>
+      ${d.changes.length ? d.changes.map((c) => `<div class="capr ${c.state === "on" ? "ready" : "disabled"}"><div class="grow"><b dir="auto">${esc(c.title)}</b> <span class="capst">${esc(c.state)}</span><small class="mut">${esc(c.kind)} · proposed by ${esc(c.by)} · ${when(c.ts)}</small></div>${c.state === "on" ? `<button class="btn sm" data-undo="${esc(c.id)}" data-kind="${esc(c.kind)}">Switch off</button>` : ""}</div>`).join("") : '<div class="mut">Nothing was proposed.</div>'}
+      <div class="sg">What the agent is told</div><pre class="skbody">${esc(d.digest)}</pre>
+      <p class="mut">An agent cannot raise its own permissions or budgets, change safety hooks or the activity log, or approve its own requests: AnyRec gives it no tool for any of that.</p>`;
+    const run = async (f) => { try { await f(); } catch (e) { toast(String(e), "err"); } renderAutonomy(); };
+    $('[data-t="apause"]', box).onclick = () => run(() => api.autonomyPause(!d.today.paused));
+    $$("[data-undo]", box).forEach((b) => (b.onclick = () => run(() => api.autonomyUndo(b.dataset.kind, b.dataset.undo))));
   }
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const describe = (t) => t.kind === "daily" ? `Every day at ${t.at}` : t.kind === "weekly" ? `Every ${t.days.map((d) => DAYS[d]).join(", ")} at ${t.at}` : t.kind === "every" ? `Every ${t.minutes} minutes` : t.kind === "event" ? `When: ${t.event}` : "Manual";

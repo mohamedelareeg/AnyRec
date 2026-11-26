@@ -62,7 +62,7 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | probes | PLANNED |  |
 | replanning | PLANNED |  |
 | confidence scores | PLANNED |  |
-| world model and situation digest | PLANNED |  |
+| world model and situation digest | IMPLEMENTED+VERIFIED | read from app records, digest under about 300 tokens; no provider health, quotas, preferences or analytics; no live model has used it |
 | explainability (Why?) | PLANNED | audit reasons exist |
 
 ## LLM layer
@@ -125,7 +125,7 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | gap detection and self-authoring | PLANNED |  |
 | learning loops | PLANNED |  |
 | proactive suggestions and idle preparation | PLANNED |  |
-| self-change governance | PLANNED | agent cannot change policy or capabilities |
+| self-change governance | IMPLEMENTED-UNVERIFIED | proposals attributed, off by default, switch-off; no agent tool for controls (tested); no evaluation, monitoring or rollback |
 
 ## Social
 | Item | Status | Note |

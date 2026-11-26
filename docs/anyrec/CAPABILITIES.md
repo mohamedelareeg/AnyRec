@@ -96,5 +96,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Notifications: in-app centre and signed webhook | IMPLEMENTED+VERIFIED (local receiver) | `ai::notify::tests`, `scripts/t_notify.js` |
 | Windows alerts | IMPLEMENTED-UNVERIFIED | never shown in a test |
 | Plugin packs and capabilities hub | IMPLEMENTED+VERIFIED (unsigned; core only) | `ai::packs::tests`, `scripts/t_packs.js` |
+| World model, situation digest, change ledger and pause switch | IMPLEMENTED+VERIFIED (core; no live model) | `ai::world::tests`, `ai::governance::tests`, `scripts/t_autonomy.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

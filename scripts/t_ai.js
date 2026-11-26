@@ -7,7 +7,7 @@ const log = []; const ok = (n, v) => log.push((v ? "PASS " : "FAIL ") + n);
 const setMode = async (mode) => { const st = await inv("ai_status"); await inv("ai_set_policy", { policy: { ...st.policy, mode } }); };
 
 let st = await inv("ai_status");
-ok("core opens, 30 built-in tools", st.tools === 30);
+ok("core opens, 31 built-in tools", st.tools === 31);
 const startMode = st.policy.mode;
 await setMode("assistant");
 let r = await inv("ai_call", { name: "media.list", args: {} });
@@ -34,7 +34,7 @@ ok("audit recorded allow / deny / ask / error", ["allow", "deny", "ask"].every((
 // UI
 location.hash = "#/settings"; for (let i = 0; i < 40 && !q("[data-sec]"); i++) await sleep(300);
 sessionStorage.setItem("setsec", "aicore"); click(q('[data-sec="aicore"]')); await sleep(1200);
-ok("AI panel renders", !!q("#aicore .modes") && qa(".aitools > div").length === 30);
+ok("AI panel renders", !!q("#aicore .modes") && qa(".aitools > div").length === 31);
 click(qa("[data-mode]").find((b) => b.dataset.mode === "supervised")); await sleep(800);
 ok("mode button switches the policy", (await inv("ai_status")).policy.mode === "supervised");
 await setMode(startMode);

@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 10: world model and governance (26 Nov 2026)
+- `ai/world.rs`: a snapshot built from the database (what needs you, work, films, risks, unavailable capabilities, spend, publishing, projects). Tool `world.query`; a short digest is added to a chat message when it changed (earlier turns are not rewritten).
+- `ai/governance.rs`: list of agent-proposed changes with state and switch-off, "ran without a click" activity, one pause switch for automations, task runner and publishing scheduler. A test fails if any agent tool looks like it controls permissions, approvals, hooks, budgets or audit.
+- UI: Settings > Autonomy.
+- Verified: unit tests, `scripts/t_autonomy.js` 10/10 in a packaged debug build. No live model has read the digest.
+- Not done: automatic evaluation, monitoring and rollback of changes, weekly digest message, "Why?" explanations, trust scores, teach mode, provider health and quotas in the snapshot. The forbidden-tool test checks names; a new tool must still be reviewed for what it does.
+
 ## Agent platform slice 9: plugin packs and hub (26 Nov 2026)
 - `ai/packs.rs`: a pack is one JSON file (skills, rules, agents, automations; no code). Fully checked before install, installed switched off, enabled together (automations stay off), removed completely. The reviewed content is the content installed.
 - Four example packs in `src-tauri/packs/`.

@@ -9,6 +9,7 @@ pub mod assets;
 pub mod automation;
 pub mod capabilities;
 pub mod film;
+pub mod governance;
 pub mod hooks;
 pub mod hosted;
 pub mod mcp;
@@ -29,6 +30,7 @@ pub mod tasks;
 pub mod tts_sapi;
 pub mod tools;
 pub mod workflow;
+pub mod world;
 
 use std::{
     path::Path,

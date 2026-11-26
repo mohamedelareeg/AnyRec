@@ -25,6 +25,7 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
     ("automation.list", &["automations", "schedules", "الأتمتة"], &[]),
     ("automation.propose", &["every day", "every week", "when", "automate", "recurring", "أتمتة", "كل أسبوع"], &[]),
+    ("world.query", &["status", "what is going on", "what next", "why", "الحالة", "ماذا يحدث"], &[]),
     ("agent.list", &["agents", "helpers", "profiles", "المساعدين"], &[]),
     ("agent.propose", &["new agent", "create agent", "make me an agent", "مساعد جديد"], &[]),
     ("skill.load", &["instructions", "how to", "playbook", "مهارة"], &[]),
@@ -139,6 +140,27 @@ pub async fn hub_summary() -> Result<Value, String> {
 fn usage(db: &ai::db::Db) -> std::collections::HashMap<String, Value> {
     db.with(|c| { let mut s = c.prepare("SELECT tool, SUM(decision IN ('allow','allow_approved')), SUM(decision='error'), MAX(ts) FROM audit WHERE ts>?1 AND actor NOT IN ('hook') GROUP BY tool")?; let r = s.query_map([ai::db::now() - 30 * 86400], |r| Ok((format!("tool.{}", r.get::<_, String>(0)?), json!({"runs": r.get::<_, i64>(1)?, "errors": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)?}))))?; r.collect() }).unwrap_or_default()
 }
+
+// ---- situation and autonomy ----
+fn world(core: &Core) -> Value { ai::world::snapshot(core, &crate::studio::list_projects(), &snapshot(), ai::db::now()) }
+
+pub fn register_world_tools(core: &Core) {
+    core.tools.register(Tool::new("world.query", "The state of the app from its own records: what needs the user, running and failed work, risks, unavailable capabilities, spend, projects. Optionally one section.", SideEffect::Read, json!({"type": "object", "properties": {"section": {"type": "string"}}}),
+        |core, a| { let w = world(core); match a["section"].as_str() { Some(s) => w.get(s).cloned().ok_or(format!("sections: {}", w.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default())), None => Ok(w) } }));
+}
+
+#[tauri::command]
+pub async fn autonomy_view() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let c = ai::core(); let now = ai::db::now(); let w = world(c);
+        let midnight = now - (now + crate::ai_automation::local_offset(now)).rem_euclid(86400);
+        json!({"world": w, "digest": ai::world::digest(&w), "today": ai::governance::activity(c, midnight), "week": ai::governance::activity(c, now - 7 * 86400), "changes": ai::governance::changes(&c.db, now - 7 * 86400)})
+    }).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub fn autonomy_pause(on: bool) -> Result<(), String> { ai::governance::pause(&ai::core().db, on) }
+#[tauri::command]
+pub fn autonomy_undo(kind: String, id: String) -> Result<(), String> { ai::governance::undo(&ai::core().db, &kind, &id) }
 
 /// Agent tools: listing is read-only; proposing writes a profile that stays off until the user enables it.
 pub fn register_agent_tools(core: &Core) {
