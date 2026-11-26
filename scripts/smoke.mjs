@@ -10,6 +10,7 @@ const env = { ...process.env, PATH: `${process.env.PATH}${delimiter}${join(homed
 
 // tauri-build validates bundled resources, so make sure the ffmpeg placeholder exists (the real binary is only needed to package the installer)
 if (!existsSync("src-tauri/bin/ffmpeg.exe")) { mkdirSync("src-tauri/bin", { recursive: true }); writeFileSync("src-tauri/bin/ffmpeg.exe", ""); console.log("note: created an empty src-tauri/bin/ffmpeg.exe placeholder"); }
+if (!existsSync("src-tauri/bin/FFMPEG-LICENSE.txt")) writeFileSync("src-tauri/bin/FFMPEG-LICENSE.txt", "placeholder; scripts/get-ffmpeg.ps1 puts the real licence here\n");
 
 const steps = [
   ["Gap scan", "node", ["scripts/gapscan.mjs"]],

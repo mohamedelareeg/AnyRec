@@ -59,7 +59,9 @@
     "shortDescription": "Screen recorder and video studio",
     "longDescription": "AnyRec records your screen, window, region and camera with live effects and overlays, and includes a full video editor.",
     "resources": {
-      "bin/ffmpeg.exe": "ffmpeg.exe"
+      "bin/ffmpeg.exe": "ffmpeg.exe",
+      "bin/FFMPEG-LICENSE.txt": "FFMPEG-LICENSE.txt",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "windows": {
       "webviewInstallMode": {
@@ -80,6 +82,6 @@
         "compression": "lzma"
       }
     },
-    "homepage": "https://github.com/mohamedelareeg"
+    "homepage": "https://github.com/mohamedelareeg/AnyRec"
   }
 }

@@ -11,6 +11,7 @@ Copy-Item "src-tauri/target/release/bundle/nsis/AnyRec_${v}_x64-setup.exe" "$out
 Copy-Item "src-tauri/target/release/anyrec.exe" "$stage/AnyRec.exe" -Force
 Copy-Item "src-tauri/bin/ffmpeg.exe", "src-tauri/bin/FFMPEG-LICENSE.txt", "COPYRIGHT.txt", "THIRD_PARTY_NOTICES.md" $stage -Force
 Copy-Item "docs/PORTABLE.txt" "$stage/README.txt" -Force
+if (Test-Path "src-tauri/target/release/anyrec-mcp.exe") { Copy-Item "src-tauri/target/release/anyrec-mcp.exe" $stage -Force }
 Compress-Archive "$stage/*" "$out/AnyRec-$v-x64-portable.zip" -Force
 Remove-Item $stage -Recurse -Force
 Get-ChildItem $out -File | Where-Object Name -ne "SHA256SUMS.txt" |

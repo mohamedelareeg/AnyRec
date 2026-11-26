@@ -7,7 +7,7 @@ $url = "https://github.com/GyanD/codexffmpeg/releases/download/$version/ffmpeg-$
 $bin = Join-Path $PSScriptRoot ".." "src-tauri" "bin"
 $exe = Join-Path $bin "ffmpeg.exe"
 $licence = Join-Path $bin "FFMPEG-LICENSE.txt"
-if ((Test-Path $exe) -and (Get-Item $exe).Length -gt 1MB -and (Test-Path $licence)) { "FFmpeg already present"; return }
+if ((Test-Path $exe) -and (Get-Item $exe).Length -gt 1MB -and (Test-Path $licence) -and (Get-Item $licence).Length -gt 5KB) { "FFmpeg already present"; return }
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "anyrec-ffmpeg-$version"
 New-Item -ItemType Directory -Force $tmp, $bin | Out-Null
 $zip = Join-Path $tmp "ffmpeg.zip"

@@ -1,0 +1,12 @@
+AnyRec - portable edition
+=========================
+
+1. Keep AnyRec.exe and ffmpeg.exe in the same folder.
+2. Run AnyRec.exe.
+
+Requires Windows 10 or 11 (64-bit) and the Microsoft Edge WebView2 runtime.
+
+No installation is made. Settings are stored in %LOCALAPPDATA%\AnyRec and recordings in Videos\AnyRec.
+
+Guide: https://github.com/mohamedelareeg/AnyRec/tree/main/docs
+Licences: COPYRIGHT.txt, THIRD_PARTY_NOTICES.md, FFMPEG-LICENSE.txt
