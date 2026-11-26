@@ -287,3 +287,14 @@ html.calm *{animation-duration:.001s!important;transition-duration:.001s!importa
 
 
 .ag-box textarea:focus,.ag-box textarea:focus-visible{outline:0;border:0;box-shadow:none}
+
+/* ---------- Tasks ---------- */
+.tk{border:1px solid var(--line);border-radius:var(--r2);background:var(--surface);margin:8px 0;padding:10px 12px}
+.tk .tk{background:var(--surface2);margin-inline-start:18px}
+.tkh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tkh b{cursor:pointer}.tkh .grow{min-width:160px}
+.tkbar{width:140px;height:6px;border-radius:99px;background:var(--surface3);overflow:hidden}.tkbar i{display:block;height:100%;background:var(--ok)}
+.tkst{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--surface3)}.tkst.done{background:#1d3b2c;color:#9fe3bd}.tkst.failed{background:#3a1c1c;color:#f19a9a}.tkst.waiting_approval,.tkst.waiting_input{background:#33300f;color:#f0dc78}.tkst.in_progress,.tkst.verifying{background:var(--bluea);color:#a8c6ff}
+.tkck{display:flex;gap:8px;align-items:flex-start;padding:5px 0;font-size:13px;flex-wrap:wrap}.tkck small{display:block;color:var(--mut);overflow-wrap:anywhere}.tkck .grow{min-width:200px}
+.tk .terr{color:#f0b478;font-size:12px;margin-top:4px}
+.tknew{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-bottom:14px}.tknew textarea{min-width:260px}
+

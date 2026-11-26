@@ -108,15 +108,15 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 ## Automation and tasks
 | Item | Status | Note |
 |---|---|---|
-| task graph, hierarchy and DAG executor | PLANNED | linear durable workflows exist |
+| task graph, hierarchy and DAG executor | IMPLEMENTED+VERIFIED | tool tasks run one at a time |
 | decomposition | PLANNED |  |
-| stale propagation | IMPLEMENTED+VERIFIED | asset lineage |
-| checklists, definition of done and evidence | PLANNED |  |
-| derived progress, ETA and burn | PLANNED |  |
-| leases, heartbeats and checkpoints | IMPLEMENTED-UNVERIFIED | film runs only |
-| scheduling | PLANNED | publishing scheduler only |
-| human tasks and inbox | PLANNED |  |
-| task views | PLANNED |  |
+| stale propagation | IMPLEMENTED+VERIFIED | asset lineage and task dependencies; nothing triggers it automatically for tasks |
+| checklists, definition of done and evidence | IMPLEMENTED+VERIFIED | few validators; no templates |
+| derived progress, ETA and burn | IMPLEMENTED-UNVERIFIED | progress only; no ETA or burn |
+| leases, heartbeats and checkpoints | IMPLEMENTED+VERIFIED | unit-tested; no live crash test |
+| scheduling | IMPLEMENTED-UNVERIFIED | priority and dependencies only |
+| human tasks and inbox | IMPLEMENTED+VERIFIED | no due dates or reminders |
+| task views | IMPLEMENTED-UNVERIFIED | tree and inbox only |
 | natural-language task control | PLANNED |  |
 | templates, recurring tasks, SLAs, escalation | PLANNED |  |
 | automation engine | PLANNED |  |

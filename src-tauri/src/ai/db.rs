@@ -51,6 +51,8 @@ const MIGRATIONS: &[&str] = &[
     super::social::MIGRATION,
     // v3: capability registry
     super::registry::MIGRATION,
+    // v4: task system
+    super::tasks::MIGRATION,
 ];
 
 impl Db {

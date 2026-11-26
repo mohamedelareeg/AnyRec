@@ -6,10 +6,11 @@ import { renderEditor } from "./views/editor.js";
 import { renderSettings } from "./views/settings.js";
 import { renderStudio } from "./studio/studio.js";
 import { renderAgent } from "./views/agent.js";
+import { renderTasks } from "./views/tasks.js";
 import { activeProfile, switchProfile, configIssues } from "./profiles.js";
 
 const app = document.getElementById("app");
-const NAV = [["record", "Home", "home"], ["agent", "AI Studio", "sparkles"], ["library", "Library", "library"], ["studio", "Studio", "studio"], ["settings", "Settings", "settings"]];
+const NAV = [["record", "Home", "home"], ["agent", "AI Studio", "sparkles"], ["library", "Library", "library"], ["tasks", "Tasks", "check"], ["studio", "Studio", "studio"], ["settings", "Settings", "settings"]];
 let cleanup = null; // runs when leaving a view (stop timers, previews, streams)
 export const onLeave = (fn) => { cleanup = fn; };
 
@@ -22,7 +23,7 @@ async function route() {
   const active = page === "edit" ? "library" : page;
   const collapsed = settings.navCollapsed ?? innerWidth < 1100;
   const P = activeProfile(settings), issues = configIssues(settings, {}).filter((i) => i.level === "todo").length;
-  const GROUPS = [["Create", ["record", "agent", "library", "studio"]], ["System", ["settings"]]];
+  const GROUPS = [["Create", ["record", "agent", "tasks", "library", "studio"]], ["System", ["settings"]]];
   const nav = GROUPS.map(([g, ids]) => `<div class="ngrp">${g}</div>` + ids.map((id) => { const [, label, ic] = NAV.find((n) => n[0] === id); return `<button class="nv ${id === active ? "on" : ""}" data-go="${id}" title="${label}">${icon(ic, 20)}<span>${label}</span>${id === "settings" && issues ? `<em class="nbadge">${issues}</em>` : ""}</button>`; }).join("")).join("");
   const title = NAV.find((n) => n[0] === active)?.[1] ?? "";
   const full = page === "edit" || page === "studio" || page === "agent";
@@ -45,7 +46,7 @@ async function route() {
   $("#ttour", app)?.addEventListener("click", async () => { const { startTour } = await import("./tour.js"); startTour(); });
   window.__TAURI__?.app?.getVersion?.().then((v) => { const n = document.getElementById("nver"); if (n) n.innerHTML = `v${v}<small>© Mohamed El Sayed</small>`; }).catch(() => {});
   const view = document.getElementById("view");
-  const views = { record: renderRecord, library: renderLibrary, edit: renderEditor, settings: renderSettings, studio: renderStudio, agent: renderAgent };
+  const views = { record: renderRecord, library: renderLibrary, edit: renderEditor, settings: renderSettings, studio: renderStudio, agent: renderAgent, tasks: renderTasks };
   try { await (views[page] ?? renderRecord)(view, argId); }
   catch (e) { console.error(e); view.innerHTML = `<div class="empty">${icon("warn", 28)}Something went wrong: ${String(e)}</div>`; }
 }
@@ -76,7 +77,7 @@ async function loadPlugins() {
 function palette() {
   if (document.querySelector(".palette")) return;
   const cmds = [["Open the recorder", "record", () => api.openDock()], ["Take a screenshot", "photo", async () => { const id = await api.screenshot({ mode: "screen", monitor: 0 }); go(`/edit/${encodeURIComponent(id)}`); }],
-    ["Go to Home", "home", () => go("/record")], ["Go to Library", "library", () => go("/library")], ["Go to Studio", "studio", () => go("/studio")], ["Go to AI Studio", "sparkles", () => go("/agent")], ["Go to Settings", "settings", () => go("/settings")],
+    ["Go to Home", "home", () => go("/record")], ["Go to Library", "library", () => go("/library")], ["Go to Studio", "studio", () => go("/studio")], ["Go to AI Studio", "sparkles", () => go("/agent")], ["Go to Tasks", "check", () => go("/tasks")], ["Go to Settings", "settings", () => go("/settings")],
     ["Open recordings folder", "folder", () => api.openFolder()], ["Record: Screen", "screen", () => { settings.pendingMode = "screen"; saveSettings("pendingMode"); setTimeout(() => api.openDock(), 400); }],
     ["Record: Region", "region", () => { settings.pendingMode = "region"; saveSettings("pendingMode"); setTimeout(() => api.openDock(), 400); }], ["Record: Window", "window", () => { settings.pendingMode = "window"; saveSettings("pendingMode"); setTimeout(() => api.openDock(), 400); }],
     ["Record: Camera only", "camera", () => { settings.pendingMode = "camera"; saveSettings("pendingMode"); setTimeout(() => api.openDock(), 400); }], ...pluginCmds];

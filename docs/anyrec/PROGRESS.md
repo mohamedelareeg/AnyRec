@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 2: task system (26 Nov 2026)
+- `ai/tasks.rs`: task trees with dependencies (cycles refused), checklists, evidence, definition of done, leases/heartbeats/checkpoints, retries, pause/resume/cancel, stale propagation, append-only history, computed progress.
+- `ai_tasks.rs`: tool tasks run under the normal permission engine (approval parks the task); films appear as 7-step task trees checked against the real output file; agent tools `task.list/get/create/claim/submit`. The agent cannot pass human checks, waive anything, or satisfy an automatic check with its own report.
+- **Tasks** screen: tree, My inbox, tick / waive / approve / pause / cancel / retry, history.
+- Verified: unit tests, `scripts/t_tasks.js` 9/9 in a packaged debug build. Not done: ETA and cost burn, board/timeline/calendar views, templates, recurring tasks, natural-language batch control, parallel execution, assigning people, a live crash-and-resume test.
+
 ## Agent platform slice 1: capability registry (26 Nov 2026)
 - `ai/registry.rs`: manifests (A1) in the database, validation, built-ins generated from the tool registry (24 entries, index about 570 tokens), availability with a fix per missing need, JSON import (quarantined, untrusted, re-quarantined on change) and export, audited changes.
 - Switching off is enforced for tools, the chat agent, both automations and the MCP server. Providers have no switch. The agent can search capabilities but cannot change them.

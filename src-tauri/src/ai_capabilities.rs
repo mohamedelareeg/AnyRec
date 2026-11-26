@@ -18,6 +18,11 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("social.schedule", &["publish", "schedule", "post", "youtube", "tiktok", "instagram", "نشر", "جدولة"], &[]),
     ("studio.projects", &["studio", "projects", "timeline", "editor", "المشاريع"], &[]),
     ("studio.capabilities", &["what can you do", "connected", "available", "المتاح"], &[]),
+    ("task.list", &["tasks", "progress", "to do", "المهام", "التقدم"], &[]),
+    ("task.get", &["task details", "checklist", "evidence", "تفاصيل المهمة"], &[]),
+    ("task.create", &["plan work", "new task", "break down", "مهمة جديدة", "خطة"], &[]),
+    ("task.claim", &["next task", "take task", "المهمة التالية"], &[]),
+    ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
     ("capability.search", &["find capability", "which tool", "بحث"], &[]),
     ("capability.get", &["capability details", "definition", "تفاصيل"], &[]),
 ];
@@ -39,6 +44,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out.push(builtin("agent.producer".into(), "agent", "The AI Studio chat agent that plans videos and uses tools.".into(), &["chat", "agent", "producer", "المساعد"], &["anthropic"], &["film.script"], "spend"));
     out.push(builtin("automation.film-pipeline".into(), "automation", "Durable pipeline from script to approved, assembled and checked film.".into(), &["film", "pipeline", "render", "فيلم"], &["ffmpeg"], &["film.script"], "write"));
     out.push(builtin("automation.publishing-scheduler".into(), "automation", "Checks the publishing calendar every thirty seconds and processes due posts.".into(), &["schedule", "publish", "calendar", "النشر"], &["publisher"], &["social.schedule"], "publish"));
+    out.push(builtin("automation.task-runner".into(), "automation", "Runs ready tool tasks in dependency order under the normal permissions.".into(), &["tasks", "run", "queue", "المهام"], &[], &["task.create"], "write"));
     out.push(builtin("mcp.anyrec".into(), "mcp_server", "Offers AnyRec tools to outside agents over standard input and output.".into(), &["mcp", "external agent", "integration"], &[], &[], "read"));
     for (id, what, need, words) in [("anthropic", "Claude language model for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
         out.push(builtin(format!("provider.{id}"), "provider", what.into(), &words.split(' ').collect::<Vec<_>>(), &[need], &[], "read"));

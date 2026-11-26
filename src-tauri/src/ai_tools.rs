@@ -13,6 +13,7 @@ const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 pub fn register(core: &Core) {
     crate::ai_capabilities::register_tools(core);
+    crate::ai_tasks::register_tools(core);
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
     core.tools.register(Tool::new(
@@ -214,6 +215,8 @@ pub fn film_start(idea: String, language: Option<String>, shots: Option<u32>, bi
     }
     if !need.is_empty() { return Err(format!("CapabilityUnavailable: missing {}. A film cannot be produced without them; nothing was started.", need.join(" and "))); }
     let id = c.engine.start(ai::film::WORKFLOW, &input)?;
+    let title = input["script"]["title"].as_str().filter(|t| !t.is_empty()).or(input["idea"].as_str()).unwrap_or("film").chars().take(60).collect::<String>();
+    if let Err(e) = crate::ai_tasks::track_film(c, &id, &title) { eprintln!("film tasks: {e}"); }
     film_drive(id.clone());
     Ok(id)
 }
