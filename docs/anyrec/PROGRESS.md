@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## MCP configuration, resources, prompts and logs (26 Nov 2026)
+- `ai/mcp_config.rs`: all servers as one editable `mcpServers` JSON document (Cursor shape) with import from a file. `env` and `headers` values go to the credential store and are never shown again; a stored value does not follow a changed program or address; a changed server loses its tool approvals; new or changed programs are confirmed in a Windows dialog.
+- Resources and prompts can be browsed and brought into a chat by the user; per-server log (in memory, stored values hidden).
+- Verified: unit tests against the test server, `scripts/t_mcp_config.js` 12/12 and `scripts/t_mcp.js` 10/10 in a packaged debug build. The Windows confirmation dialog for local programs was not exercised live, and **no third-party MCP server was tried**.
+- Not done: OAuth sign-in, the older SSE transport, `${env:...}` expansion, `cwd`, agents reading resources or prompts by themselves, resource templates and subscriptions, project-level mcp.json.
+
 ## Workspace tools and system prompt (26 Nov 2026)
 - `ai/workspace.rs`: the user opens a folder; agents list, search and read it, and queue edits, new files and PowerShell commands that only the user's click applies; applied edits can be undone. Key files, `.git`, dependency folders and links leading outside are excluded.
 - Longer system prompt (working method, honesty, files, safety), with extra tool-protocol notes for local and non-Anthropic models.

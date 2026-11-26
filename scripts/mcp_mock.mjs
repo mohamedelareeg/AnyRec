@@ -16,7 +16,9 @@ const tools = () => [
   { name: "env", description: "Report whether secrets are visible.", inputSchema: { type: "object" } },
   { name: "bad name!", description: "A name that cannot be used.", inputSchema: { type: "object" } },
 ];
-function handle(m, headers) {
+const bare = arg("--bare");
+process.stderr.write("mock started\n");
+function handle(m, headers, sent = {}) {
   if (m.id === undefined) return null;
   const ok = (result) => ({ jsonrpc: "2.0", id: m.id, result: legacy ? result : { resultType: "complete", ttlMs: 1000, cacheScope: "private", ...result } });
   const fail = (code, message, data) => ({ jsonrpc: "2.0", id: m.id, error: { code, message, data } });
@@ -30,11 +32,15 @@ function handle(m, headers) {
     if (m.method === "server/discover") return ok({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
   }
   if (m.method === "tools/list") return m.params?.cursor ? ok({ tools: tools().slice(2) }) : ok({ tools: tools().slice(0, 2), nextCursor: "2" });
+  if (!bare && m.method === "resources/list") return ok({ resources: [{ uri: "mock://notes", name: "Notes", description: "Some notes." }] });
+  if (!bare && m.method === "resources/read") return ok({ contents: [{ uri: m.params.uri, text: "resource text" }] });
+  if (!bare && m.method === "prompts/list") return ok({ prompts: [{ name: "greet", description: "Greet someone.", arguments: [{ name: "who", required: true }] }] });
+  if (!bare && m.method === "prompts/get") return ok({ messages: [{ role: "user", content: { type: "text", text: `Say hello to ${m.params.arguments.who}` } }] });
   if (m.method === "tools/call") {
     const { name, arguments: a } = m.params;
     if (name === "echo") return ok({ content: [{ type: "text", text: `echo: ${a.text}` }], isError: false });
     if (name === "big") return ok({ content: [{ type: "text", text: "x".repeat(60000) }] });
-    if (name === "env") return ok({ content: [{ type: "text", text: process.env.ANYREC_TEST_SECRET ? "visible" : "hidden" }] });
+    if (name === "env") return ok({ content: [{ type: "text", text: process.env.ANYREC_TEST_SECRET ? "visible" : process.env.ANYREC_MOCK_VALUE || sent["x-demo"] ? "configured" : "hidden" }] });
     return fail(-32602, "unknown tool");
   }
   return fail(-32601, "method not found");
@@ -50,7 +56,7 @@ if (arg("--stdio")) {
       const m = JSON.parse(body);
       if (legacy && m.method === "server/discover") return res.writeHead(400).end();
       if (legacy && m.method !== "initialize" && req.headers["mcp-session-id"] !== "s1") return res.writeHead(400).end();
-      const r = handle(m, legacy ? null : req.headers);
+      const r = handle(m, legacy ? null : req.headers, req.headers);
       if (!r) return res.writeHead(202).end();
       const head = { ...(legacy ? { "mcp-session-id": "s1" } : {}) };
       // call results are sent as an event stream, everything else as plain JSON

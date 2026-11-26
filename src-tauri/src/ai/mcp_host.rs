@@ -2,7 +2,8 @@
 //! Follows revision 2026-07-28 (stateless, per-request `_meta`) and falls back to the older `initialize` handshake.
 //! Defences: every tool is off until the user allows it, treated as destructive until the user says otherwise, pinned to a hash of its
 //! name, description and schema (re-checked before every call), namespaced, size-capped and rate limited; local servers get a minimal
-//! environment. NOT provided: a sandbox (a local server is a normal program with the user's rights), OAuth, connection pooling,
+//! environment plus the variables the user configured. Resources and prompts are fetched only when the user asks.
+//! NOT provided: a sandbox (a local server is a normal program with the user's rights), OAuth, connection pooling,
 //! multi round-trip input, tasks.
 use super::{assets::hash_value, db::{now, Db}, secrets, skills};
 use serde::Serialize;
@@ -37,7 +38,7 @@ fn reply(v: Value) -> Result<Value, Fail> {
 
 enum Conn {
     Stdio { child: Child, lines: mpsc::Receiver<String> },
-    Http { url: String, token: Option<secrets::Secret>, session: Option<String> },
+    Http { url: String, token: Option<secrets::Secret>, extra: Vec<(String, secrets::Secret)>, session: Option<String> },
 }
 impl Drop for Conn { fn drop(&mut self) { if let Conn::Stdio { child, .. } = self { drop(child.stdin.take()); for _ in 0..20 { if matches!(child.try_wait(), Ok(Some(_))) { return; } std::thread::sleep(Duration::from_millis(25)); } let _ = child.kill(); let _ = child.wait(); } } }
 
@@ -52,6 +53,22 @@ fn command(argv: &[String]) -> Result<Command, String> {
     Ok(c)
 }
 
+/// Where the value of one environment variable or header of a server is kept.
+pub fn value_name(server: &str, key: &str) -> String { format!("mcpv-{server}-{key}") }
+fn values(target: &Value, kind: &str, server: &str) -> Result<Vec<(String, secrets::Secret)>, String> {
+    target[kind].as_array().into_iter().flatten().filter_map(|k| k.as_str()).map(|k| secrets::get(&value_name(server, k)).map(|v| (k.to_string(), v)).ok_or(format!("no value is stored for {k}; set it in the configuration"))).collect()
+}
+
+/// The latest lines of each server: what it printed and what happened. Kept in memory only.
+fn logs_store() -> &'static Mutex<HashMap<String, std::collections::VecDeque<String>>> { static L: OnceLock<Mutex<HashMap<String, std::collections::VecDeque<String>>>> = OnceLock::new(); L.get_or_init(Default::default) }
+fn log(server: &str, hide: &[String], line: &str) {
+    let mut text: String = line.chars().filter(|c| !c.is_control()).take(500).collect();
+    for h in hide { text = text.replace(h.as_str(), "[hidden]"); }
+    let text = super::hooks::redact(&text).0;
+    if let Ok(mut m) = logs_store().lock() { let q = m.entry(server.to_string()).or_default(); q.push_back(format!("{} {text}", now())); while q.len() > 200 { q.pop_front(); } }
+}
+pub fn logs(server: &str) -> Vec<String> { logs_store().lock().ok().and_then(|m| m.get(server).map(|q| q.iter().cloned().collect())).unwrap_or_default() }
+
 pub fn check_url(u: &str) -> Result<(), String> {
     let local = ["http://127.0.0.1:", "http://127.0.0.1/", "http://localhost:", "http://localhost/"].iter().any(|p| u.starts_with(p));
     if (u.starts_with("https://") || local) && !u.chars().any(|c| c.is_whitespace() || c.is_control()) && !u.contains('@') { Ok(()) } else { Err("the address must be https:// (plain http only for this PC)".into()) }
@@ -64,13 +81,20 @@ impl Client {
         let conn = match transport {
             "stdio" => {
                 let argv: Vec<String> = serde_json::from_value(target["argv"].clone()).map_err(|_| "bad command")?;
-                let mut child = command(&argv)?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("could not start the server: {e}"))?;
+                let env = values(target, "env", name)?;
+                let mut cmd = command(&argv)?;
+                for (k, v) in &env { cmd.env(k, v.expose()); }
+                let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not start the server: {e}"))?;
+                if let Some(err) = child.stderr.take() {
+                    let (server, hide): (String, Vec<String>) = (name.to_string(), env.iter().map(|e| e.1.expose().to_string()).filter(|v| v.len() >= 4).collect());
+                    std::thread::spawn(move || { let mut r = BufReader::new(err); loop { let mut line = Vec::new(); match (&mut r).take(4000).read_until(b'\n', &mut line) { Ok(0) | Err(_) => break, Ok(_) => log(&server, &hide, &String::from_utf8_lossy(&line)) } } });
+                }
                 let out = child.stdout.take().ok_or("no output")?;
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || { let mut r = BufReader::new(out); loop { let mut line = String::new(); match (&mut r).take(MAX_MESSAGE).read_line(&mut line) { Ok(0) | Err(_) => break, Ok(_) => if !line.ends_with('\n') || tx.send(line).is_err() { break } } } });
                 Conn::Stdio { child, lines: rx }
             }
-            "http" => { let url = target["url"].as_str().ok_or("bad address")?.to_string(); check_url(&url)?; Conn::Http { url, token: secrets::get(&format!("mcp-{name}")), session: None } }
+            "http" => { let url = target["url"].as_str().ok_or("bad address")?.to_string(); check_url(&url)?; Conn::Http { url, token: secrets::get(&format!("mcp-{name}")), extra: values(target, "headers", name)?, session: None } }
             _ => return Err("unknown transport".into()),
         };
         let mut c = Client { conn, modern: true, next: 0, timeout };
@@ -99,7 +123,7 @@ impl Client {
         let msg = json!({"jsonrpc": "2.0", "method": method});
         match &mut self.conn {
             Conn::Stdio { child, .. } => writeln!(child.stdin.as_mut().ok_or("closed")?, "{msg}").map_err(|e| e.to_string()),
-            Conn::Http { url, token, session } => { let _ = http(url, token.as_ref(), session.as_deref(), &[], &msg, self.timeout); Ok(()) }
+            Conn::Http { url, token, extra, session } => { let _ = http(url, token.as_ref(), extra, session.as_deref(), &[], &msg, self.timeout); Ok(()) }
         }
     }
 
@@ -119,10 +143,10 @@ impl Client {
                     if v["id"] == json!(id) && v.get("method").is_none() { return reply(v); }
                 }
             }
-            Conn::Http { url, token, session } => {
+            Conn::Http { url, token, extra, session } => {
                 let mut headers = vec![];
                 if self.modern { headers.push(("MCP-Protocol-Version", MODERN.to_string())); headers.push(("Mcp-Method", method.to_string())); if let Some(n) = name_header { headers.push(("Mcp-Name", n.to_string())); } }
-                let (v, new_session) = http(url, token.as_ref(), session.as_deref(), &headers, &msg, self.timeout)?;
+                let (v, new_session) = http(url, token.as_ref(), extra, session.as_deref(), &headers, &msg, self.timeout)?;
                 if new_session.is_some() { *session = new_session; }
                 reply(v.into_iter().find(|m| m["id"] == json!(id)).ok_or(Fail::Other("the server sent no reply".into()))?)
             }
@@ -143,12 +167,13 @@ impl Client {
 }
 
 /// One POST. The reply may be a JSON object or an event stream; both are returned as a list of messages.
-fn http(url: &str, token: Option<&secrets::Secret>, session: Option<&str>, headers: &[(&str, String)], msg: &Value, timeout: Duration) -> Result<(Vec<Value>, Option<String>), Fail> {
+fn http(url: &str, token: Option<&secrets::Secret>, extra: &[(String, secrets::Secret)], session: Option<&str>, headers: &[(&str, String)], msg: &Value, timeout: Duration) -> Result<(Vec<Value>, Option<String>), Fail> {
     // redirects are not followed: they could carry the token somewhere else
     let agent = ureq::AgentBuilder::new().redirects(0).timeout(timeout).build();
     let mut req = agent.post(url).set("accept", "application/json, text/event-stream").set("content-type", "application/json");
     for (k, v) in headers { req = req.set(k, v); }
     if let Some(t) = token { req = req.set("authorization", &format!("Bearer {}", t.expose())); }
+    for (k, v) in extra { req = req.set(k, v.expose()); }
     if let Some(s) = session { req = req.set("mcp-session-id", s); }
     let resp = match req.send_string(&msg.to_string()) {
         Ok(r) => r,
@@ -202,7 +227,16 @@ pub fn add(db: &Db, name: &str, transport: &str, target: &Value) -> Result<(), S
     audit(db, "add", name);
     Ok(())
 }
-pub fn remove(db: &Db, name: &str) -> Result<(), String> { db.with(|c| { c.execute("DELETE FROM mcp_tool WHERE server=?1", [name])?; c.execute("DELETE FROM mcp_server WHERE name=?1", [name]) })?; audit(db, "remove", name); Ok(()) }
+/// New settings for a server: every tool has to be reviewed again, and the old token is dropped if the destination changed.
+pub fn replace(db: &Db, name: &str, transport: &str, target: &Value) -> Result<(), String> {
+    let old = get(db, name).ok_or("unknown server")?;
+    if old.transport != transport || old.target["url"] != target["url"] || old.target["argv"] != target["argv"] { let _ = secrets::delete(&format!("mcp-{name}")); forget_values(&old); }
+    db.with(|c| { c.execute("DELETE FROM mcp_tool WHERE server=?1", [name])?; c.execute("UPDATE mcp_server SET transport=?2, target=?3, era=NULL, error=NULL, failures=0 WHERE name=?1", rusqlite::params![name, transport, target.to_string()]) })?;
+    audit(db, "change", name);
+    Ok(())
+}
+fn forget_values(s: &Server) { for k in ["env", "headers"] { for v in s.target[k].as_array().into_iter().flatten().filter_map(|x| x.as_str()) { let _ = secrets::delete(&value_name(&s.name, v)); } } }
+pub fn remove(db: &Db, name: &str) -> Result<(), String> { if let Some(s) = get(db, name) { forget_values(&s); let _ = secrets::delete(&format!("mcp-{name}")); } db.with(|c| { c.execute("DELETE FROM mcp_tool WHERE server=?1", [name])?; c.execute("DELETE FROM mcp_server WHERE name=?1", [name]) })?; audit(db, "remove", name); Ok(()) }
 pub fn set_enabled(db: &Db, name: &str, on: bool) -> Result<(), String> { let n = db.with(|c| c.execute("UPDATE mcp_server SET enabled=?2, failures=0, error=NULL WHERE name=?1", rusqlite::params![name, on]))?; if n == 0 { return Err("unknown server".into()); } audit(db, if on { "enable" } else { "disable" }, name); Ok(()) }
 
 /// The user's decision for one tool.
@@ -238,6 +272,7 @@ fn record(db: &Db, server: &str, offered: &[Value]) -> Result<(usize, usize), St
 }
 
 fn health(db: &Db, name: &str, error: Option<&str>) {
+    if let Some(e) = error { log(name, &[], &format!("error: {e}")); }
     let _ = db.with(|c| match error {
         None => c.execute("UPDATE mcp_server SET failures=0, error=NULL WHERE name=?1", [name]),
         Some(e) => c.execute("UPDATE mcp_server SET failures=failures+1, error=?2, enabled=CASE WHEN failures+1>=5 THEN 0 ELSE enabled END WHERE name=?1", rusqlite::params![name, e]),
@@ -258,7 +293,47 @@ pub fn refresh(db: &Db, name: &str) -> Result<Value, String> {
     let tools = c.tools().inspect_err(|e| health(db, name, Some(e)))?;
     let (added, changed) = record(db, name, &tools)?;
     health(db, name, None);
+    log(name, &[], &format!("connected: {} tool(s), {added} new, {changed} changed", tools.len()));
     Ok(json!({"tools": tools.len(), "added": added, "changed": changed}))
+}
+
+/// A list the server may not offer at all.
+fn listed(c: &mut Client, method: &str, field: &str) -> Result<Vec<Value>, String> {
+    let (mut all, mut cursor) = (vec![], None::<String>);
+    for _ in 0..5 {
+        let r = match c.request(method, cursor.as_ref().map(|x| json!({"cursor": x})).unwrap_or(json!({})), None) { Ok(r) => r, Err(Fail::Rpc(-32601, _)) => break, Err(e) => return Err(e.text()) };
+        all.extend(r[field].as_array().cloned().unwrap_or_default());
+        cursor = r["nextCursor"].as_str().map(String::from);
+        if cursor.is_none() || all.len() >= MAX_TOOLS { break; }
+    }
+    all.truncate(MAX_TOOLS);
+    Ok(all)
+}
+
+/// The resources and prompts a server offers. Their text is untrusted.
+pub fn browse(db: &Db, name: &str) -> Result<Value, String> {
+    rate(name)?;
+    let (_, mut c) = connect(db, name, Duration::from_secs(30))?;
+    let resources: Vec<Value> = listed(&mut c, "resources/list", "resources")?.iter().filter_map(|r| Some(json!({"uri": r["uri"].as_str().filter(|u| u.len() <= 1000)?, "name": clean(r["name"].as_str().unwrap_or("")), "description": clean(r["description"].as_str().unwrap_or(""))}))).collect();
+    let prompts: Vec<Value> = listed(&mut c, "prompts/list", "prompts")?.iter().filter_map(|p| Some(json!({"name": p["name"].as_str().filter(|n| n.len() <= 128)?, "description": clean(p["description"].as_str().unwrap_or("")), "arguments": p["arguments"].as_array().into_iter().flatten().filter_map(|a| Some(json!({"name": a["name"].as_str()?, "required": a["required"] == true}))).collect::<Vec<_>>()}))).collect();
+    Ok(json!({"resources": resources, "prompts": prompts}))
+}
+fn capped(t: String) -> Value { let cut = t.chars().count() > MAX_RESULT; json!({"text": super::hooks::redact(&t.chars().take(MAX_RESULT).collect::<String>()).0, "truncated": cut}) }
+pub fn read_resource(db: &Db, name: &str, uri: &str) -> Result<Value, String> {
+    rate(name)?;
+    let (_, mut c) = connect(db, name, Duration::from_secs(60))?;
+    let r = c.request("resources/read", json!({"uri": uri}), Some(uri)).map_err(Fail::text)?;
+    let t = r["contents"].as_array().into_iter().flatten().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n");
+    log(name, &[], "read a resource");
+    if t.is_empty() { Err("the resource has no text".into()) } else { Ok(capped(t)) }
+}
+pub fn get_prompt(db: &Db, name: &str, prompt: &str, args: &Value) -> Result<Value, String> {
+    rate(name)?;
+    let (_, mut c) = connect(db, name, Duration::from_secs(60))?;
+    let r = c.request("prompts/get", json!({"name": prompt, "arguments": args}), Some(prompt)).map_err(Fail::text)?;
+    let t = r["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"]["text"].as_str()).collect::<Vec<_>>().join("\n\n");
+    log(name, &[], &format!("got the prompt {prompt}"));
+    if t.is_empty() { Err("the prompt has no text".into()) } else { Ok(capped(t)) }
 }
 
 fn rate(name: &str) -> Result<(), String> {
@@ -282,6 +357,7 @@ pub fn call(db: &Db, server: &str, tool: &str, args: &Value) -> Result<Value, St
     if !allowed(db) { return Err("the server changed this tool since you reviewed it, so it was not called. Review it in Settings > MCP servers.".into()); }
     let r = c.request("tools/call", json!({"name": tool, "arguments": args}), Some(tool)).map_err(Fail::text).inspect_err(|e| health(db, server, Some(e)))?;
     health(db, server, None);
+    log(server, &[], &format!("called {tool}"));
     // only text reaches the model, and not more than the cap
     let mut text = r["content"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
     if text.is_empty() && !r["structuredContent"].is_null() { text = r["structuredContent"].to_string(); }
@@ -341,6 +417,21 @@ mod tests {
             allow(&db, "web", "echo", true, "read").unwrap();
             assert_eq!(call(&db, "web", "echo", &json!({"text": "ok"})).unwrap()["text"], "echo: ok", "{extra:?}");
             let _ = child.kill(); let _ = child.wait();
+        }
+    }
+
+    #[test]
+    fn resources_prompts_and_logs_are_available_and_missing_lists_are_empty() {
+        for (extra, name, n) in [(&[][..], "res", 1), (&["--legacy"][..], "res-old", 1), (&["--bare"][..], "bare", 0)] {
+            let db = db_with(&stdio(extra), "stdio", name);
+            let b = browse(&db, name).unwrap();
+            assert_eq!((b["resources"].as_array().unwrap().len(), b["prompts"].as_array().unwrap().len()), (n, n), "{name}");
+            if n == 1 {
+                assert_eq!(read_resource(&db, name, "mock://notes").unwrap()["text"], "resource text");
+                assert_eq!(get_prompt(&db, name, "greet", &json!({"who": "Sam"})).unwrap()["text"], "Say hello to Sam");
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(logs(name).iter().any(|l| l.contains("mock started")), "{:?}", logs(name));
+            }
         }
     }
 

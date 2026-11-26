@@ -13,6 +13,7 @@ pub mod governance;
 pub mod hooks;
 pub mod hosted;
 pub mod mcp;
+pub mod mcp_config;
 pub mod mcp_host;
 pub mod notify;
 pub mod packs;
@@ -102,7 +103,7 @@ mod architecture_tests {
         for (name, src) in ai_files() {
             // strip test modules: tests may use secrets directly
             let code = src.split("#[cfg(test)]").next().unwrap();
-            if name == "secrets.rs" || name == "provider.rs" || name == "hosted.rs" || name == "mcp_host.rs" || name == "notify.rs" || name == "llm.rs" { continue; }
+            if name == "secrets.rs" || name == "provider.rs" || name == "hosted.rs" || name == "mcp_host.rs" || name == "notify.rs" || name == "llm.rs" || name == "mcp_config.rs" { continue; }
             assert!(!code.contains("secrets::get") && !code.contains(".expose()"), "{name} must not read secret values");
         }
         let lib = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join("ai_tools.rs")).unwrap();

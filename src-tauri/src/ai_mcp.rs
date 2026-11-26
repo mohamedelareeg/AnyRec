@@ -1,6 +1,6 @@
 //! Outside MCP tools inside the app: allowed tools join the registry (so permissions, approvals, hooks and audit apply), and the
 //! commands behind Settings > MCP servers. Starting a local server runs a program, so Windows asks the user itself.
-use crate::ai::{self, mcp_host, perm::SideEffect, secrets, tools::Tool, Core};
+use crate::ai::{self, mcp_config, mcp_host, perm::SideEffect, secrets, tools::Tool, Core};
 use serde_json::{json, Value};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -57,6 +57,36 @@ pub fn mcp_allow(server: String, tool: String, allowed: bool, side_effect: Strin
 pub fn mcp_enable(name: String, on: bool) -> Result<(), String> { let c = ai::core(); mcp_host::set_enabled(&c.db, &name, on)?; sync_tools(c); Ok(()) }
 #[tauri::command]
 pub fn mcp_remove(name: String) -> Result<(), String> { let c = ai::core(); mcp_host::remove(&c.db, &name)?; let _ = secrets::delete(&format!("mcp-{name}")); sync_tools(c); Ok(()) }
+
+/// The configuration document (values hidden).
+#[tauri::command]
+pub fn mcp_config() -> String { mcp_config::export(&ai::core().db) }
+/// Apply an edited or imported document. Programs that are new or changed are confirmed in a Windows dialog first.
+#[tauri::command]
+pub async fn mcp_config_apply(app: tauri::AppHandle, text: String, remove_missing: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = ai::core();
+        let plan = mcp_config::plan(&c.db, &text)?;
+        let programs = mcp_config::new_programs(&plan);
+        if !programs.is_empty() {
+            let shown: String = programs.join("\n\n").chars().take(1800).collect();
+            if shown.len() < programs.join("\n\n").len() { return Err("too many programs to show at once; add them a few at a time".to_string()); }
+            let yes = app.dialog().message(format!("AnyRec will run these programs on your PC, with your rights and without a sandbox:\n\n{shown}\n\nContinue only if you trust them.")).title("Local MCP servers").kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("Save and allow".into(), "Cancel".into())).blocking_show();
+            if !yes { return Err("not saved".to_string()); }
+        }
+        let r = mcp_config::apply(&c.db, &plan, remove_missing);
+        sync_tools(c);
+        r
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn mcp_browse(name: String) -> Result<Value, String> { tauri::async_runtime::spawn_blocking(move || mcp_host::browse(&ai::core().db, &name)).await.map_err(|e| e.to_string())? }
+#[tauri::command]
+pub async fn mcp_read(name: String, uri: String) -> Result<Value, String> { tauri::async_runtime::spawn_blocking(move || mcp_host::read_resource(&ai::core().db, &name, &uri)).await.map_err(|e| e.to_string())? }
+#[tauri::command]
+pub async fn mcp_prompt(name: String, prompt: String, args: Value) -> Result<Value, String> { tauri::async_runtime::spawn_blocking(move || mcp_host::get_prompt(&ai::core().db, &name, &prompt, &args)).await.map_err(|e| e.to_string())? }
+#[tauri::command]
+pub fn mcp_logs(name: String) -> Vec<String> { mcp_host::logs(&name) }
 
 #[cfg(test)]
 mod tests {

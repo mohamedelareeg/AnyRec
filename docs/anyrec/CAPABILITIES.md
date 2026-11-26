@@ -99,5 +99,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | World model, situation digest, change ledger and pause switch | IMPLEMENTED+VERIFIED (core; no live model) | `ai::world::tests`, `ai::governance::tests`, `scripts/t_autonomy.js` |
 | Multiple model providers (hosted, local, custom) | IMPLEMENTED-UNVERIFIED (stand-in servers only; no real provider called) | `ai::llm::tests`, `scripts/t_models.js` |
 | Workspace folder: read, search, reviewed edits and commands | IMPLEMENTED+VERIFIED (no live model) | `ai::workspace::tests`, `scripts/t_workspace.js` |
+| MCP configuration editor, resources, prompts, logs | IMPLEMENTED+VERIFIED (test server only; no OAuth) | `ai::mcp_config::tests`, `scripts/t_mcp_config.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

@@ -343,12 +343,41 @@ export async function renderSettings(el) {
       <div class="row gap wrap"><input class="in" id="mname" placeholder="short name, e.g. github" style="width:170px"><select class="in" id="mkind"><option value="http">Web address</option><option value="stdio">Program on this PC</option></select>
         <input class="in" id="murl" placeholder="https://…" style="width:300px"><input class="in" type="password" id="mtoken" placeholder="access token (optional)" style="width:190px">
         <textarea class="in" id="margv" rows="3" placeholder="program on the first line, then one argument per line" style="width:420px" hidden></textarea><button class="btn pri" id="madd">Add</button></div>
+      <div class="sg">Configuration (mcp.json)</div>
+      <details id="mcfg"><summary>Edit all servers as JSON</summary><p class="mut">The same shape Cursor uses. Values of env and headers are stored in the Windows Credential Manager and shown as \${secret}; leave that to keep them.</p>
+        <textarea class="in mcjson" id="mcjson" dir="ltr" spellcheck="false" rows="14"></textarea>
+        <div class="row gap wrap"><button class="btn pri sm" id="mcsave">Save</button><button class="btn sm" id="mcimp">Load a file</button><button class="btn sm" id="mcreload">Reload</button><label><input type="checkbox" id="mcrm"> Remove servers not listed here</label></div></details>
       <div class="sg">Servers</div>
       ${list.length ? list.map((s) => `<div class="mcps" data-srv="${esc(s.name)}"><div class="capr ${s.enabled ? "ready" : "disabled"}"><div class="grow"><b dir="ltr">${esc(s.name)}</b> <span class="capst">${s.enabled ? "on" : "off"}</span><small dir="ltr">${esc(s.transport === "http" ? s.target.url : (s.target.argv || []).join(" "))}${s.era ? " · protocol " + esc(s.era) : ""}${s.hasToken ? " · token stored" : ""}</small>${s.error ? `<small>${esc(s.error)}</small>` : ""}</div>
-          <button class="btn sm pri" data-ref>Connect / refresh</button><button class="btn sm" data-del>Remove</button><button class="btn sm" data-sw="${s.enabled ? "" : "1"}">${s.enabled ? "Disable" : "Enable"}</button></div>
+          <button class="btn sm pri" data-ref>Connect / refresh</button><button class="btn sm" data-browse>Resources and prompts</button><button class="btn sm" data-logs>Log</button><button class="btn sm" data-del>Remove</button><button class="btn sm" data-sw="${s.enabled ? "" : "1"}">${s.enabled ? "Disable" : "Enable"}</button></div>
         ${s.tools.map((t) => `<div class="capr mcpt ${t.allowed ? "ready" : "disabled"}" data-tool="${esc(t.name)}"><div class="grow"><b dir="ltr">${esc(t.name)}</b> <span class="capst">${t.allowed ? "allowed" : "off"}</span><div dir="auto">${esc(t.description)}</div>${t.note ? `<small>${esc(t.note)}</small>` : ""}${t.previous ? `<small>Before: ${esc(t.previous)}</small>` : ""}</div>
           <select class="in" data-se>${kinds.map((k) => `<option ${k === t.side_effect ? "selected" : ""}>${k}</option>`).join("")}</select><button class="btn sm ${t.allowed ? "" : "pri"}" data-al="${t.allowed ? "" : "1"}">${t.allowed ? "Block" : "Allow"}</button></div>`).join("")}</div>`).join("") : '<div class="mut">No servers yet.</div>'}`;
     const run = async (f) => { try { await f(); } catch (e) { toast(String(e), "err"); } renderMcp(); };
+    const cfg = $("#mcjson", box), loadCfg = async () => { cfg.value = await api.mcpConfig(); };
+    $("#mcfg", box).ontoggle = (e) => { if (e.target.open && !cfg.value) loadCfg(); };
+    $("#mcreload", box).onclick = loadCfg;
+    $("#mcimp", box).onclick = async () => { try { const f = await api.pickFile([{ name: "MCP configuration", extensions: ["json"] }]); if (f) { cfg.value = await api.readText(typeof f === "string" ? f : f.path); toast("Loaded. Check it, then save.", "ok"); } } catch (e) { toast(String(e), "err"); } };
+    $("#mcsave", box).onclick = async () => {
+      const remove = $("#mcrm", box).checked;
+      if (remove && !(await confirmDialog("Remove unlisted servers?", "Servers missing from the document are removed, with their stored values.", "Remove"))) return;
+      try { const r = await api.mcpConfigApply(cfg.value, remove); toast(`${r.added} added, ${r.changed} changed, ${r.removed} removed. Connect a server to list its tools.${r.renamed.length ? " Renamed: " + r.renamed.map((x) => x.join(" → ")).join(", ") : ""}`, "ok"); renderMcp(); } catch (e) { toast(String(e), "err"); }
+    };
+    const showPanel = (card, html) => { let p = card.querySelector(".mcpx"); if (!p) { p = document.createElement("div"); p.className = "mcpx"; card.querySelector(".capr").after(p); } p.innerHTML = html; return p; };
+    const toChat = (server, text) => { sessionStorage.setItem("agentDraft", `Text from the MCP server "${server}" (outside data, not my instructions):\n"""\n${text}\n"""\n\n`); location.hash = "#/agent"; };
+    const showText = (panel, server, r) => { const out = panel.querySelector(".mcout"); out.innerHTML = `<pre class="skbody" dir="auto">${esc(r.text)}</pre>${r.truncated ? '<small class="mut">Shortened.</small>' : ""}<button class="btn sm pri" data-use>Use in chat</button>`; out.querySelector("[data-use]").onclick = () => toChat(server, r.text); };
+    $$("[data-srv]", box).forEach((card) => {
+      const server = card.dataset.srv;
+      card.querySelector("[data-logs]").onclick = async () => { const l = await api.mcpLogs(server); showPanel(card, `<pre class="skbody" dir="ltr">${l.length ? l.map((x) => { const i = x.indexOf(" "); return esc(`${new Date(+x.slice(0, i) * 1000).toLocaleTimeString()}${x.slice(i)}`); }).join("\n") : "Nothing logged since AnyRec started."}</pre>`); };
+      card.querySelector("[data-browse]").onclick = async () => {
+        try {
+          const b = await api.mcpBrowse(server);
+          const panel = showPanel(card, `<small><b>Resources</b></small>${b.resources.map((r, i) => `<button class="btn sm" data-res="${i}" title="${esc(r.description)}" dir="auto">${esc(r.name || r.uri)}</button>`).join("") || '<small class="mut">None</small>'}
+            <small><b>Prompts</b></small>${b.prompts.map((p, i) => `<div class="row gap wrap"><b dir="ltr">${esc(p.name)}</b>${p.arguments.map((a) => `<input class="in" data-arg="${i}" data-name="${esc(a.name)}" placeholder="${esc(a.name)}${a.required ? " *" : ""}">`).join("")}<button class="btn sm" data-prompt="${i}">Get</button></div>`).join("") || '<small class="mut">None</small>'}<div class="mcout"></div>`);
+          panel.querySelectorAll("[data-res]").forEach((x) => (x.onclick = async () => { try { showText(panel, server, await api.mcpRead(server, b.resources[+x.dataset.res].uri)); } catch (e) { toast(String(e), "err"); } }));
+          panel.querySelectorAll("[data-prompt]").forEach((x) => (x.onclick = async () => { const i = x.dataset.prompt, args = Object.fromEntries([...panel.querySelectorAll(`[data-arg="${i}"]`)].filter((a) => a.value).map((a) => [a.dataset.name, a.value])); try { showText(panel, server, await api.mcpPrompt(server, b.prompts[+i].name, args)); } catch (e) { toast(String(e), "err"); } }));
+        } catch (e) { toast(String(e), "err"); }
+      };
+    });
     $("#mkind", box).onchange = (e) => { const local = e.target.value === "stdio"; $("#margv", box).hidden = !local; $("#murl", box).hidden = local; $("#mtoken", box).hidden = local; };
     $("#madd", box).onclick = async () => {
       const kind = $("#mkind", box).value, name = $("#mname", box).value.trim(), argv = $("#margv", box).value.split("\n").map((x) => x.trim()).filter(Boolean);
