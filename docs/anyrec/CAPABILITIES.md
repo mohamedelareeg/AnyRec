@@ -1,7 +1,7 @@
 # AnyRec — Capability matrix (26 Nov 2026)
 
 One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` · `STUBBED` · `PLANNED`.
-"Local" / "Hosted" columns are **recommendations from RESEARCH.md**; nothing in the AI rows exists in the code yet.
+"Local" / "Hosted" columns are **recommendations from RESEARCH.md**. The "Target platform" table is the original research list; the tables that record built work take precedence.
 
 ## Existing product (kept as the render/assembly backbone)
 | Capability | Engine | Status | Evidence |
@@ -26,8 +26,8 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Secrets in Windows Credential Manager, redacted `Secret` type | IMPLEMENTED+VERIFIED | `ai::secrets::tests` (real credential store round-trip), `architecture_tests` (3) |
 | LLM provider: Anthropic Messages API adapter, error classification, billing from configured prices | IMPLEMENTED-UNVERIFIED against the live API | contract tests against a local mock server pass (4); live test `live_anthropic_round_trip` is `#[ignore]`d until `ANTHROPIC_API_KEY` is provided. **No prices are hard-coded; cost shows $0 until the user enters them.** |
 | Built-in tools: app.info, media.list, studio.projects, media.delete, llm.complete | IMPLEMENTED+VERIFIED (live app, `scripts/t_ai.js` 11/11); `llm.complete` itself still needs a real key | - |
-| MCP server over the registry | PLANNED | Milestone 2+ |
-| Hosted-first router with health/circuit breaker | PLANNED | one provider only so far |
+| MCP server over the registry | IMPLEMENTED+VERIFIED at protocol level (see below) | `ai::mcp::tests` |
+| Hosted-first router with health/circuit breaker | IMPLEMENTED+VERIFIED (see below) | `ai::router::tests` |
 
 ## Target platform (all PLANNED unless stated)
 | Capability | Local engine (rec.) | Hosted engine (rec.) | Licence flag | Min hardware | Status |
@@ -48,9 +48,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Scene/shot detection | FFmpeg `scdet` | hosted VLM | LGPL/GPL | CPU | PLANNED |
 | Smart reframing | tracker + crop | — | — | CPU/GPU | PLANNED |
 | Upscale/interpolate | FFmpeg first | — | — | — | PLANNED |
-| Durable workflows | embedded SQLite journal | — | own code | — | PLANNED (ADR-0003) |
-| Tool registry + MCP server | own, MCP 2026-07-28 | — | MIT/Apache | — | PLANNED |
-| Permission engine, audit, cost ledger | own | — | — | — | PLANNED |
 | C2PA / AI disclosure | c2pa tooling (unverified) | platform flags | — | — | PLANNED |
 | Social: YouTube | — | Data API v3 (quotas unresolved) | ToS | — | PLANNED |
 | Social: TikTok | — | Content Posting API (**private until audit**) | ToS | — | PLANNED |
@@ -81,3 +78,10 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Platform metrics | IMPLEMENTED (store) / no data source yet; never estimated | `ten_promos_*` |
 | MCP server (stdio) | IMPLEMENTED+VERIFIED at protocol level and over the real binary; no third-party client tried | `ai::mcp::tests` (3) + manual stdio run |
 | Arabic UI for films/publishing panels | IMPLEMENTED (unreviewed by a native speaker) | `src/i18n/ar-ai.js` |
+| Film from the user's own script and media (no AI service) | IMPLEMENTED+VERIFIED | `a_film_from_the_users_own_script_*`, `scripts/t_ownfilm.js` |
+| Open a finished film in Studio and export it | IMPLEMENTED+VERIFIED | `scripts/t_engine.mjs`, `scripts/t_ownfilm.js` |
+| AI Studio agent loop (streaming, tools, approvals, stop) | IMPLEMENTED-UNVERIFIED against the live API (mock protocol tests only) | `ai::agent::tests` (5) |
+| AI Studio chat view | IMPLEMENTED+VERIFIED in the app with scripted events; no live model | `scripts/t_agent.js`, `scripts/t_agent_stream.js` |
+| Web view hardening (policy, folder-only open, shell-free links, text-file allow-list, path checks) | IMPLEMENTED+VERIFIED in a packaged debug build | `safety::tests` (3), `scripts/t_walk.js` |
+| One approval = one execution; stored emergency stop | IMPLEMENTED+VERIFIED (unit) | `ai::tools::tests` |
+| Resume of films interrupted by app exit | IMPLEMENTED-UNVERIFIED (lease logic unit-tested; no live restart test) | `only_runs_without_a_fresh_lease_are_orphaned` |

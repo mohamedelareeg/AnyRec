@@ -3,6 +3,21 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## A0 audit (26 Nov 2026)
+Audit in `IMPLEMENTATION_AUDIT.md`, gaps in `GAP_REGISTER.md`, next-platform analysis in `AGENT_PLATFORM.md` (awaiting approval). Fixed: command injection when opening links, program launch through "open folder", missing content security policy, path and file-type checks, approval replay, emergency stop persistence, resume of interrupted films. `scripts/gapscan.mjs` now runs first in smoke and CI.
+
+## AI Studio agent (26 Nov 2026)
+- New **AI Studio** view: prompt box with attachments, autonomy / model / effort pickers, streaming thinking and replies, a card per tool call, inline approvals, plan checklist, storyboard with film approval, video preview, Open in Studio, saved chats, stop (button or Esc).
+- Engine `ai/agent.rs`: streaming Messages API tool loop (adaptive thinking, history replayed unchanged, server-side refusal fallback, spend caps, emergency stop). Every tool goes through the permission engine; the agent cannot approve a film's script.
+- Verified: engine against a local mock of the streaming protocol (5 Rust tests); UI in the running app (`scripts/t_agent.js` 14/14, `scripts/t_agent_stream.js` 7/7 with scripted events). **Never run against the real API** (no key). Arabic layout of this view not checked.
+- UX basis: published agent-interface articles (plan checklist, visible tool calls, approvals before costly steps, storyboard sign-off). No hands-on study of Cursor, Claude or video-agent products was done.
+
+## Own-material films + Studio hand-off (26 Nov 2026)
+- A film can be made with **no AI service**: own script, own pictures/video per shot, typed narration (Windows voice) or own recordings, own music. A video shot without narration keeps its sound. Originals are never modified; shots can also mix own files with generated images.
+- A finished film opens in Studio as an editable project (shots, voice, music, captions); Studio export works on it and defaults to loudness normalisation.
+- Verified live with generated test files (`scripts/t_ownfilm.js`, 11/11; film -14.1 LUFS, Studio export -15.0 LUFS). The native file-picker clicks were not automated.
+- Limits: a video clip shorter than its shot holds the last frame in the film but leaves a gap in the Studio timeline; the own-material form is not saved across app restarts.
+
 ## Everything buildable without keys (26 Nov 2026) - 70 Rust tests, smoke OK, live checks 10/10 + 11/11 + 7/7
 Built and verified here: provider router with circuit breaker (`router.rs`); OpenAI-compatible image/speech adapters, contract-tested against a local mock server (`hosted.rs`, configured in Settings > AI films); QA defects mapped to shots with one targeted repair that regenerates only the affected shot (`film.rs` repair step); footage analysis -> cut list where each cut cites its detector measurement, plus rendering (`analyze.rs`, tools `footage.analyze` / `footage.cut`); publishing core: calendar, durable scheduler (30 s tick), approval, allow-list, per-platform daily limits, retry/backoff, AI-disclosure flag, "ten promos over two weeks" slot planner, metrics stored only when a platform reports them (`social.rs`, Settings > Publishing); MCP stdio server over the tool registry (`mcp.rs`, binary `anyrec-mcp`, checked end to end over stdin/stdout); film/social tools registered; Arabic strings for the new panels.
 **Not verifiable without accounts/keys (all labelled in CAPABILITIES.md):** real Claude output, real image/voice/video/music services, YouTube/TikTok/Meta adapters (no adapter exists: due posts fail with CapabilityUnavailable), C2PA signing, Arabic voice quality, a real MCP client session.

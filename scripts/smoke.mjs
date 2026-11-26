@@ -12,13 +12,14 @@ const env = { ...process.env, PATH: `${process.env.PATH}${delimiter}${join(homed
 if (!existsSync("src-tauri/bin/ffmpeg.exe")) { mkdirSync("src-tauri/bin", { recursive: true }); writeFileSync("src-tauri/bin/ffmpeg.exe", ""); console.log("note: created an empty src-tauri/bin/ffmpeg.exe placeholder"); }
 
 const steps = [
+  ["Gap scan", "node", ["scripts/gapscan.mjs"]],
   ["Studio engine logic", "node", ["scripts/t_engine.mjs"]],
   ["Rust unit tests", "cargo", ["test", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],
   ["Web build (vite)", "npm", ["run", "build"]],
   ["Rust type-check", "cargo", ["check", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],
 ];
 const only = process.argv[2]; // e.g. `node scripts/smoke.mjs fast` runs just the first two steps
-const run = only === "fast" ? steps.slice(0, 2) : steps;
+const run = only === "fast" ? steps.slice(0, 3) : steps;
 let failed = 0;
 for (const [name, cmd, args] of run) {
   const t0 = Date.now();
