@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn a_changed_server_loses_its_tool_approvals() {
         let db = Db::memory().unwrap();
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("mcp_mock.mjs").to_string_lossy().to_string();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("e2e").join("mcp_mock.mjs").to_string_lossy().to_string();
         host::add(&db, "lab", "stdio", &json!({"argv": ["node", script, "--stdio"]})).unwrap();
         host::refresh(&db, "lab").unwrap(); host::allow(&db, "lab", "echo", true, "read").unwrap();
         let p = plan(&db, &doc(json!({"lab": {"command": "node", "args": [script, "--stdio", "--legacy"]}}))).unwrap();

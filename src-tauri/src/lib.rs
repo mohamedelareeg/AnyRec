@@ -1036,6 +1036,9 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            for var in ["ANYREC_MEDIA_DIR", "ANYREC_DATA_DIR"] {
+                if let Some(dir) = util::dev_dir(var) { let _ = app.asset_protocol_scope().allow_directory(dir, true); }
+            }
             ai_tools::start_scheduler();
             ai_tasks::start_runner();
             // Keep AnyRec itself out of screenshots, previews and recordings.

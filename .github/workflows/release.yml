@@ -1,0 +1,91 @@
+# Step 2 of a release: runs whenever main changes. If the version in the files has no tag yet, it builds
+# the installer and the portable zip, publishes the GitHub release and brings develop up to date.
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  check:
+    name: Is there a new version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      needed: ${{ steps.v.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: v
+        run: |
+          VERSION=$(node scripts/version.mjs)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then NEEDED=false; else NEEDED=true; fi
+          echo "needed=$NEEDED" >> "$GITHUB_OUTPUT"
+  build:
+    name: Build and publish
+    needs: check
+    if: needs.check.outputs.needed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - name: Fetch FFmpeg
+        shell: pwsh
+        run: ./scripts/get-ffmpeg.ps1
+      - name: Put FFmpeg on PATH
+        shell: bash
+        run: cygpath -w "$PWD/src-tauri/bin" >> "$GITHUB_PATH"
+      - name: Tests and build checks
+        run: npm run smoke
+      - name: Build the installer
+        run: npx tauri build --bundles nsis
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            node scripts/changelog.mjs notes "$VERSION"
+            echo
+            echo "## Downloads"
+            echo
+            echo "| File | Use it when |"
+            echo "|---|---|"
+            echo "| \`AnyRec-$VERSION-x64-setup.exe\` | You want a normal installation with a Start menu entry and an uninstaller |"
+            echo "| \`AnyRec-$VERSION-x64-portable.zip\` | You want to unzip and run, without installing |"
+            echo "| \`SHA256SUMS.txt\` | You want to verify a download |"
+            echo
+            echo "The files are not code-signed, so Windows SmartScreen may warn on first run."
+            echo "The bundled FFmpeg is GPL-licensed; see THIRD_PARTY_NOTICES.md for its licence and source."
+          } > notes.md
+          gh release create "v$VERSION" release/v$VERSION/* --target "$GITHUB_SHA" --title "AnyRec $VERSION" --notes-file notes.md
+  sync:
+    name: Merge main back into develop
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: develop, fetch-depth: 0 }
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit origin/main
+          git push origin develop

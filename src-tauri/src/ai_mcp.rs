@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn allowed_outside_tools_obey_permissions_and_are_not_offered_back_over_mcp() {
         let c = Core::in_memory().unwrap();
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("mcp_mock.mjs");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("e2e").join("mcp_mock.mjs");
         mcp_host::add(&c.db, "lab", "stdio", &json!({"argv": ["node", script.to_str().unwrap(), "--stdio"]})).unwrap();
         mcp_host::refresh(&c.db, "lab").unwrap();
         sync_tools(&c);

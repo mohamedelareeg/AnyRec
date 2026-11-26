@@ -1,6 +1,6 @@
 # AnyRec
 
-Screen recorder and studio for Windows (Tauri + Rust backend, plain JS UI). See `docs/SPEC.md` for the product spec and research.
+Screen recorder and studio for Windows (Tauri + Rust backend, plain JS UI). See `docs/history/SPEC.md` for the product spec and research.
 
 - **Recorder dock** — floating, draggable, pinnable toolbar outside the app (Alt+R). Screen / Window / Region / Camera-only,
   on-desktop selector overlay, camera card, presets, full recording settings, pause / restart / discard / mute / draw.

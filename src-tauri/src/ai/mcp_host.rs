@@ -370,7 +370,7 @@ pub fn call(db: &Db, server: &str, tool: &str, args: &Value) -> Result<Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn script() -> String { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("mcp_mock.mjs").to_string_lossy().to_string() }
+    fn script() -> String { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join("e2e").join("mcp_mock.mjs").to_string_lossy().to_string() }
     fn stdio(extra: &[&str]) -> Value { let mut a = vec!["node".to_string(), script(), "--stdio".to_string()]; a.extend(extra.iter().map(|s| s.to_string())); json!({"argv": a}) }
     fn db_with(target: &Value, transport: &str, name: &str) -> Db { let db = Db::memory().unwrap(); add(&db, name, transport, target).unwrap(); db }
 

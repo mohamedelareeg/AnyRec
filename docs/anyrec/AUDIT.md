@@ -43,7 +43,7 @@ Desktop, per-user, Windows-only today (Win32/WinRT APIs, WGC, `reg.exe`, NSIS). 
 | Suite | Command | Result |
 |---|---|---|
 | Rust unit | `cd src-tauri && cargo test --lib` | 1 passed (`fx::tests::live_effects_change_frames_and_expire`), 5 ignored benchmarks |
-| Studio engine logic | `node scripts/t_engine.mjs` | passed (1,859 animation combinations) |
+| Studio engine logic | `node scripts/tests/t_engine.mjs` | passed (1,859 animation combinations) |
 | UI/E2E | ad-hoc CDP scripts in `scripts/t_*.js` (need the dev app on port 9222) | passed when last run; not automated, not in CI |
 | Coverage | not measured | — |
 There is no one-command smoke test yet; proposal in `PROGRESS.md`.

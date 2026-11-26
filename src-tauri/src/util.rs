@@ -9,14 +9,19 @@ pub fn es<E: ToString>(e: E) -> String {
     e.to_string()
 }
 
+/// Debug builds only: tests and documentation screenshots point AnyRec at throwaway folders.
+pub fn dev_dir(var: &str) -> Option<PathBuf> {
+    if cfg!(debug_assertions) { std::env::var_os(var).map(PathBuf::from) } else { None }
+}
+
 pub fn media_dir() -> PathBuf {
-    let dir = dirs::video_dir().unwrap_or_else(|| PathBuf::from(".")).join("AnyRec");
+    let dir = dev_dir("ANYREC_MEDIA_DIR").unwrap_or_else(|| dirs::video_dir().unwrap_or_else(|| PathBuf::from(".")).join("AnyRec"));
     let _ = fs::create_dir_all(&dir);
     dir
 }
 
 pub fn data_dir() -> PathBuf {
-    let dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("AnyRec");
+    let dir = dev_dir("ANYREC_DATA_DIR").unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("AnyRec"));
     let _ = fs::create_dir_all(&dir);
     dir
 }

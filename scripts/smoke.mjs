@@ -14,8 +14,8 @@ if (!existsSync("src-tauri/bin/ffmpeg.exe")) { mkdirSync("src-tauri/bin", { recu
 const steps = [
   ["Gap scan", "node", ["scripts/gapscan.mjs"]],
   ["A30 coverage", "node", ["scripts/coverage.mjs"]],
-  ["Studio engine logic", "node", ["scripts/t_engine.mjs"]],
-  ["Editor logic", "node", ["scripts/test_code.mjs"]],
+  ["Studio engine logic", "node", ["scripts/tests/t_engine.mjs"]],
+  ["Editor logic", "node", ["scripts/tests/test_code.mjs"]],
   ["Rust unit tests", "cargo", ["test", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],
   ["Web build (vite)", "npm", ["run", "build"]],
   ["Rust type-check", "cargo", ["check", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],

@@ -14,7 +14,7 @@
 | Windows | main, dock, overlay, draw, cam, fx | one shared permission file |
 | Environment variables (names) | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | keys are otherwise in Windows Credential Manager |
 | CI | `.github/workflows/ci.yml` runs `npm run smoke` | never executed: no remote |
-| Tests | Rust unit tests, `scripts/t_engine.mjs`, live `scripts/t_*.js` | 7 Rust tests are ignored (need hardware or a key) |
+| Tests | Rust unit tests, `scripts/tests/t_engine.mjs`, live `scripts/e2e/t_*.js` | 7 Rust tests are ignored (need hardware or a key) |
 
 ## Static results
 - No `TODO`/`FIXME`/`todo!` markers or test doubles found in production code.
@@ -24,7 +24,7 @@
 
 ## Runtime results
 - `npm run smoke`: gap scan, UI engine logic, Rust tests, web build, type check.
-- Packaged debug build, `scripts/t_walk.js`: 20 screens including both library editors; no script errors, no policy violations; security probes refused.
+- Packaged debug build, `scripts/e2e/t_walk.js`: 20 screens including both library editors; no script errors, no policy violations; security probes refused.
 - Same build: film from own files -> Studio -> export passed with no policy violations.
 - Panel checks (AI, films, publishing, agent, scripted agent stream) passed.
 - **Not re-verified here:** screen recording and capture benchmark, camera, overlay and drawing windows, most editor controls, installer build and install, Arabic layout of the new views, any real AI or social service.

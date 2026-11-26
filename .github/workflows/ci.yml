@@ -1,10 +1,19 @@
-name: ci
+name: CI
 on:
   push:
+    branches: [main, develop, "release/**", "hotfix/**"]
   pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
+    name: Test and build
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,7 +22,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
       - run: npm ci
-      - name: ffmpeg placeholder (the real binary is only needed to package the installer)
+      - name: Version files agree
+        run: node scripts/version.mjs
+      - name: Fetch FFmpeg
+        shell: pwsh
+        run: ./scripts/get-ffmpeg.ps1
+      - name: Put FFmpeg on PATH
         shell: bash
-        run: mkdir -p src-tauri/bin && : > src-tauri/bin/ffmpeg.exe
-      - run: npm run smoke
+        run: cygpath -w "$PWD/src-tauri/bin" >> "$GITHUB_PATH"
+      - name: Tests and build checks
+        run: npm run smoke
