@@ -70,3 +70,5 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Music generation | STUBBED (no provider) | CapabilityUnavailable |
 | Planning with Claude | IMPLEMENTED-UNVERIFIED live (contract-tested only, no key) | `ai::provider::tests` |
 | C2PA signing | PLANNED | metadata flag only |
+| Story bible + continuity (prompt injection, minimal regeneration) | IMPLEMENTED+VERIFIED (cache-key level, with test image double) | `editing_a_characters_wardrobe_*` |
+| Films panel in Settings (create, review, approve, QA result) | IMPLEMENTED+VERIFIED up to the missing-provider refusal; full flow untested with real providers | `scripts/t_films.js` 7/7 |

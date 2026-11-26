@@ -92,3 +92,64 @@ pub fn ai_set_key(name: String, value: String) -> Result<(), String> {
 pub fn ai_set_price(model: String, input_per_mtok: f64, output_per_mtok: f64) -> Result<(), String> {
     ai::core().db.kv_set(&format!("price:anthropic:{model}"), &json!({"in": input_per_mtok, "out": output_per_mtok}).to_string())
 }
+
+// ---- Films (Milestone 2/3 thin slice) ----
+#[tauri::command]
+pub fn film_capabilities() -> Value {
+    let p = ai::capabilities::Providers::detect();
+    let mut voices: Vec<Value> = ai::tts_sapi::installed_voices().into_iter().map(|(n, c)| json!({"name": n, "culture": c})).collect();
+    voices.sort_by_key(|v| v["name"].to_string());
+    json!({"llm": p.llm.is_some(), "image": p.image.is_some(), "video": p.video.is_some(), "tts": p.tts.is_some(), "music": p.music.is_some(), "missing": p.missing(), "voices": voices,
+           "canRunFully": p.llm.is_some() && p.image.is_some() && p.tts.is_some()})
+}
+
+fn film_drive(run: String) {
+    std::thread::spawn(move || { let _ = ai::core().engine.run(&run); });
+}
+
+/// Start a film: runs the plan step and stops at the approval gate. Refuses when a required capability is missing - nothing is faked.
+#[tauri::command]
+pub fn film_start(idea: String, language: Option<String>, shots: Option<u32>, bible: Option<Value>) -> Result<String, String> {
+    let c = ai::core();
+    if c.policy().mode == perm::Mode::Assistant { return Err("Assistant mode is read-only: switch to Approval mode to create films.".into()); }
+    if perm::is_stopped() { return Err("emergency stop is active".into()); }
+    if idea.trim().is_empty() { return Err("write an idea first".into()); }
+    let p = ai::capabilities::Providers::detect();
+    let need: Vec<&str> = [("language model", p.llm.is_none()), ("image", p.image.is_none())].iter().filter(|(_, m)| *m).map(|(n, _)| *n).collect();
+    if !need.is_empty() { return Err(format!("CapabilityUnavailable: missing {}. A film cannot be produced without them; nothing was started.", need.join(" and "))); }
+    let input = ai::film::input_with_bible(idea.trim(), &language.unwrap_or_else(|| "en".into()), shots.unwrap_or(3).clamp(1, 12), bible.unwrap_or(json!({})));
+    let id = c.engine.start(ai::film::WORKFLOW, &input)?;
+    film_drive(id.clone());
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn film_status(run_id: String) -> Value {
+    let c = ai::core();
+    let row = c.db.with(|d| d.query_row("SELECT state,error,input FROM run WHERE id=?1", [&run_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))).ok();
+    let Some((state, error, input)) = row else { return json!({"error": "unknown run"}) };
+    let approval = c.db.with(|d| d.query_row("SELECT id,action FROM approval WHERE run_id=?1 AND status='pending' ORDER BY created DESC LIMIT 1", [&run_id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "action": r.get::<_, String>(1)?})))).ok();
+    // the plan awaiting review is the output of step 0
+    let plan = c.db.with(|d| d.query_row("SELECT output FROM step WHERE run_id=?1 AND idx=0", [&run_id], |r| r.get::<_, Option<String>>(0))).ok().flatten().and_then(|s| serde_json::from_str::<Value>(&s).ok()).map(|v| v["plan"].clone());
+    json!({"state": state, "error": error, "input": serde_json::from_str::<Value>(&input).unwrap_or(Value::Null), "steps": c.engine.steps(&run_id), "approval": approval, "plan": plan, "result": c.engine.result(&run_id),
+           "spentUsd": ledger::spent(&c.db, Some(&run_id)).job})
+}
+
+#[tauri::command]
+pub fn film_runs() -> Value {
+    ai::core().db.with(|d| {
+        let mut s = d.prepare("SELECT id,state,input,created FROM run WHERE workflow=?1 ORDER BY created DESC LIMIT 30")?;
+        let rows = s.query_map([ai::film::WORKFLOW], |r| { let i: String = r.get(2)?; Ok(json!({"id": r.get::<_, String>(0)?, "state": r.get::<_, String>(1)?, "idea": serde_json::from_str::<Value>(&i).ok().map(|v| v["idea"].clone()), "created": r.get::<_, i64>(3)?})) })?;
+        rows.collect::<Result<Vec<_>, _>>().map(|v| json!(v))
+    }).unwrap_or(json!([]))
+}
+
+#[tauri::command]
+pub fn film_decide(run_id: String, approval_id: String, ok: bool) -> Result<(), String> {
+    ai::core().engine.approve(&approval_id, ok)?;
+    film_drive(run_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn film_cancel(run_id: String) { ai::core().engine.cancel(&run_id); }

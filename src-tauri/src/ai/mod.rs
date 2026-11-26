@@ -54,6 +54,8 @@ pub fn core() -> &'static Core {
     CORE.get_or_init(|| {
         let c = Core::open(&crate::util::data_dir()).expect("could not open the AnyRec state database");
         crate::ai_tools::register(&c);
+        let deps = Arc::new(film::Deps { db: c.db.clone(), assets: assets::AssetStore::new(c.db.clone(), &crate::util::data_dir().join("ai-assets")), providers: Box::new(capabilities::Providers::detect), out_dir: crate::util::media_dir().join("Films") });
+        film::register(&c.engine, deps);
         c
     })
 }

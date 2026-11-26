@@ -5,7 +5,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["films", "AI films (preview)", "film"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -144,6 +144,7 @@ export async function renderSettings(el) {
     ai: () => `<h2>Captions &amp; plugins</h2><p class="sd">Everything runs on this PC.</p>
       ${row("Offline speech recognition", "whisper.cpp with the English base model", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Not installed"}</span>`)}
       ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
+    films: () => `<h2>AI films (preview)</h2><p class="sd">Idea → script and shot list → your approval → images, narration, music → one MP4 with subtitles and a quality report. A capability that is not connected stops the film with a clear message; nothing is faked.</p><div id="films"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
     about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
       <div class="copyr"><b>© 2026 Mohamed El Sayed. All rights reserved.</b><span>Developer: Mohamed El Sayed · <button class="btn sm ghost" data-url="https://github.com/mohamedelareeg">github.com/mohamedelareeg</button></span><span>AnyRec and its design, source code, icons and documentation are the property of Mohamed El Sayed. You may use this application for your own recordings; copying, redistribution or resale of the application or its parts requires written permission.</span></div>
@@ -181,6 +182,7 @@ export async function renderSettings(el) {
     if (q) { $$(".sbody h2,.sbody .sd,.sbody .sg,.usage", el).forEach((n) => (n.hidden = true)); if (![...$$(".srow", el)].some((r) => !r.hidden)) $(".sbody", el).innerHTML = '<div class="mut" style="padding:20px">No setting matches.</div>'; }
     wire();
     if (sec === "aicore" && !q) renderAi();
+    if (sec === "films" && !q) renderFilms();
   };
   const wire = () => {
     $("#sq", el).oninput = (e) => { query = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#sq", el); i.focus(); i.setSelectionRange(pos, pos); };
@@ -219,6 +221,42 @@ export async function renderSettings(el) {
     on("#expSet", async () => { try { const f = await api.writeText("AnyRec settings.json", JSON.stringify(settings, null, 2)); toast(`Saved ${f}`, "ok"); api.reveal(f).catch(() => {}); } catch (e) { toast(String(e), "err"); } });
     on("#reset", async () => { if (!(await confirmDialog("Reset all settings?", "Presets, overlays, brand kit and recorder defaults go back to factory values. Your recordings are not touched.", "Reset"))) return; const keep = new Set(["favs"]); for (const k of Object.keys(settings)) if (!keep.has(k)) delete settings[k]; saveSettings(); toast("Settings reset — reopen the recorder to see the defaults", "ok"); });
   };
+  let filmRun = null, filmTimer = null;
+  async function renderFilms() {
+    const box = $("#films", el); if (!box) return;
+    clearTimeout(filmTimer);
+    const [caps, runs] = await Promise.all([api.filmCaps(), api.filmRuns()]);
+    const dot = (ok, n, note) => `<div class="fcap ${ok ? "ok" : "no"}"><b>${n}</b><span>${ok ? "connected" : "not connected"}</span>${!ok && note ? `<small>${note}</small>` : ""}</div>`;
+    let run = null;
+    if (filmRun) run = await api.filmStatus(filmRun);
+    const plan = run?.plan, res = run?.result, steps = run?.steps || [];
+    const stepsHtml = steps.length ? `<div class="fsteps">${steps.map((s) => `<span class="fs ${s.state}">${esc(s.name)}</span>`).join("")}</div>` : "";
+    box.innerHTML = `
+      <div class="sg">What this PC can do now</div>
+      <div class="fcaps">${dot(caps.llm, "Script (Claude)", "add an API key in AI control")}${dot(caps.image, "Images", "needs a hosted provider")}${dot(caps.video, "Video clips", "optional: stills with camera motion are used instead")}${dot(caps.tts, "Narration (Windows voices)", "")}${dot(caps.music, "Music", "optional: the film has no music")}</div>
+      <div class="sg">New film</div>
+      ${row("Idea", "One or two sentences", `<input class="in" id="fidea" style="width:320px" placeholder="A city found under the dust of Mars">`)}
+      ${row("Shots", "1 to 12", `<input class="in" type="number" id="fshots" min="1" max="12" value="3" style="width:80px">`)}
+      ${row("Narration language", "Windows voices installed: " + (caps.voices.map((v) => esc(v.culture)).join(", ") || "none"), `<input class="in" id="flang" value="en" style="width:80px">`)}
+      <div class="rowa"><button class="btn pri" id="fstart" ${caps.canRunFully ? "" : "disabled"}>Write script</button>${caps.canRunFully ? "" : `<span class="mut"> Missing: ${esc(caps.missing.join(", "))}. Production cannot start until the language model and image generator are connected.</span>`}</div>
+      ${run ? `<div class="sg">Current film · ${esc(run.state.replace("_", " "))}${run.spentUsd ? ` · $${run.spentUsd.toFixed(2)} spent` : ""}</div>${stepsHtml}
+        ${run.error ? `<div class="ferr">${esc(run.error)}</div>` : ""}
+        ${plan ? `<div class="fplan"><h4>${esc(plan.title)}</h4><p>${esc(plan.logline)}</p>${plan.shots.map((sh, i) => `<div><b>Shot ${i + 1}</b> <small>${sh.seconds}s</small><p>${esc(sh.narration)}</p><small>${esc(sh.visual_prompt)}</small></div>`).join("")}</div>` : ""}
+        ${run.approval ? `<div class="rowa"><button class="btn pri" id="fok">Approve and produce</button><button class="btn" id="fno">Reject</button><span class="mut"> ${esc(run.approval.action)}</span></div>` : ""}
+        ${res?.out ? `<div class="fdone"><b>Finished</b> ${esc(res.out)}<div class="rowa"><button class="btn sm" id="fopen">Show in folder</button></div>
+           ${res.qa ? `<div class="fqa ${res.qa.passed ? "ok" : "bad"}">Quality check ${res.qa.passed ? "passed" : "found issues"}: ${res.qa.seconds.toFixed(1)} s, ${res.qa.lufs?.toFixed(1)} LUFS${res.qa.issues.length ? " · " + esc(res.qa.issues.join("; ")) : ""}</div>` : ""}
+           ${(res.notes || []).map((n) => `<div class="mut">• ${esc(n)}</div>`).join("")}
+           <div class="mut">Marked as AI-generated in the file metadata and a provenance sidecar. C2PA signing is not implemented yet.</div></div>` : ""}
+        ${["running", "pending"].includes(run.state) ? `<div class="rowa"><button class="btn sm" id="fcancel">Cancel</button></div>` : ""}` : ""}
+      ${runs.length ? `<div class="sg">Previous films</div><div class="aiaudit">${runs.map((r) => `<div data-run="${r.id}"><span>${new Date(r.created * 1000).toLocaleString()}</span><b>${esc(r.idea ?? "")}</b><em>${esc(r.state)}</em></div>`).join("")}</div>` : ""}`;
+    $("#fstart", box).onclick = async () => { try { filmRun = await api.filmStart($("#fidea", box).value, $("#flang", box).value || "en", +$("#fshots", box).value || 3); renderFilms(); } catch (e) { toast(String(e), "err"); } };
+    $("#fok", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, true); renderFilms(); });
+    $("#fno", box)?.addEventListener("click", async () => { await api.filmDecide(filmRun, run.approval.id, false); renderFilms(); });
+    $("#fcancel", box)?.addEventListener("click", async () => { await api.filmCancel(filmRun); renderFilms(); });
+    $("#fopen", box)?.addEventListener("click", () => api.openPath?.(res.out.replace(/[^\\/]+$/, "")));
+    $$("[data-run]", box).forEach((d) => (d.onclick = () => { filmRun = d.dataset.run; renderFilms(); }));
+    if (run && ["running", "pending"].includes(run.state)) filmTimer = setTimeout(() => { if ($("#films", el)) renderFilms(); }, 2500);
+  }
   async function renderAi() {
     const box = $("#aicore", el); if (!box) return;
     const [st, tools, audit, cost] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8)]);

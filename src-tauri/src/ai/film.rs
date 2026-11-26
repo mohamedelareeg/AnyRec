@@ -58,9 +58,35 @@ pub fn validate_plan(v: &Value, shots: usize) -> Result<Value, String> {
         let n = s["narration"].as_str().map(str::trim).filter(|x| !x.is_empty()).ok_or(format!("shot {}: missing narration", i + 1))?;
         let vp = s["visual_prompt"].as_str().map(str::trim).filter(|x| x.len() >= 10).ok_or(format!("shot {}: visual_prompt missing or too short", i + 1))?;
         let secs = s["seconds"].as_f64().unwrap_or(6.0).clamp(3.0, 12.0);
-        out.push(json!({"narration": n, "visual_prompt": vp, "seconds": secs}));
+        let chars: Vec<Value> = s["characters"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| json!(x.trim().to_lowercase())).collect()).unwrap_or_default();
+        let loc = s["location"].as_str().map(|x| x.trim().to_lowercase()).unwrap_or_default();
+        out.push(json!({"narration": n, "visual_prompt": vp, "seconds": secs, "characters": chars, "location": loc}));
     }
     Ok(json!({"title": v["title"].as_str().unwrap_or("Untitled").trim(), "logline": v["logline"].as_str().unwrap_or("").trim(), "shots": out}))
+}
+
+
+/// Characters and locations are described once in the bible and injected into every shot that uses them, so a change to one
+/// description changes only those shots' prompts - and therefore only their cache keys (continuity + minimal regeneration).
+pub fn compose_prompt(shot: &Value, bible: &Value) -> String {
+    let mut p = shot["visual_prompt"].as_str().unwrap_or("").trim().to_string();
+    let mut extra = vec![];
+    for c in shot["characters"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
+        if let Some(d) = bible["characters"][c].as_str() { extra.push(format!("{c}: {d}")); }
+    }
+    if let Some(l) = shot["location"].as_str().filter(|l| !l.is_empty()) { if let Some(d) = bible["locations"][l].as_str() { extra.push(format!("location {l}: {d}")); } }
+    if !extra.is_empty() { p.push_str(&format!(". Keep consistent - {}", extra.join("; "))); }
+    p
+}
+
+fn bible_brief(b: &Value) -> String {
+    let mut t = String::new();
+    for (k, label) in [("characters", "Characters"), ("locations", "Locations")] {
+        if let Some(o) = b[k].as_object() { if !o.is_empty() { t.push_str(&format!("
+{label}: ")); t.push_str(&o.iter().map(|(id, d)| format!("{id} = {}", d.as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ")); } }
+    }
+    if t.is_empty() { t } else { format!("
+Story bible (use these ids):{t}") }
 }
 
 fn slug(s: &str) -> String { let t: String = s.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect(); t.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-").chars().take(48).collect() }
@@ -76,7 +102,7 @@ pub fn definition(deps: Arc<Deps>) -> WorkflowDef {
         let n = input["shots"].as_u64().unwrap_or(3) as usize;
         let lang = input["language"].as_str().unwrap_or("en");
         let system = "You are a film writer. Reply with ONLY a JSON object, no prose: {\"title\": string, \"logline\": string, \"shots\": [{\"narration\": string, \"visual_prompt\": string, \"seconds\": number}]}. \
-Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual_prompt is a self-contained, concrete, cinematic description of one image (subject, setting, lighting, camera framing); it must not contain text, captions or logos. seconds is between 4 and 8.";
+Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual_prompt is a self-contained, concrete, cinematic description of one image (subject, setting, lighting, camera framing); it must not contain text, captions or logos. seconds is between 4 and 8. When a story bible is given, each shot also has \"characters\" (array of bible ids appearing in it) and \"location\" (a bible location id).";
         let user = format!("Idea: {}\nNumber of shots: {n}\nNarration language code: {lang}", input["idea"].as_str().unwrap_or(""));
         let req = LlmRequest { system: Some(system.into()), messages: vec![Msg { role: "user".into(), content: user }], max_tokens: 2000, temperature: Some(0.8), model: None };
         budget(d, &ctx.run_id)?;
@@ -102,12 +128,13 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
             budget(d, &ctx.run_id)?;
             // the key depends on this shot's prompt only (not the whole plan) -> editing another shot never invalidates it
             let params = json!({"w": w, "h": h, "style": style});
-            let key = asset_key(&json!({"prompt": shot["visual_prompt"]}), &image.id(), "1", &params, Some(1000 + i as i64));
+            let composed = compose_prompt(shot, &st["input"]["bible"]);
+            let key = asset_key(&json!({"prompt": composed}), &image.id(), "1", &params, Some(1000 + i as i64));
             let spec = |kind: &'static str, model: &'static str| Spec { kind, ext: "png", model, version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i}), parents: &[], licence: vec![] };
             let _ = spec;
             let mut model_used = String::new(); let mut licence = vec![]; let mut usd = 0.0;
-            let (asset, hit) = d.assets.get_or_create(&key, &Spec { kind: "image", ext: "png", model: &image.id(), version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i, "prompt": shot["visual_prompt"]}), parents: &[plan_key.clone()], licence: vec![] }, || {
-                let g = image.generate(&ImageReq { prompt: format!("{}. Style: {style}", shot["visual_prompt"].as_str().unwrap_or("")), width: w, height: h, seed: Some(1000 + i as i64), style: style.clone() }).map_err(|e| e.msg)?;
+            let (asset, hit) = d.assets.get_or_create(&key, &Spec { kind: "image", ext: "png", model: &image.id(), version: "1", params: &params, seed: Some(1000 + i as i64), meta: json!({"shot": i, "prompt": composed}), parents: &[plan_key.clone()], licence: vec![] }, || {
+                let g = image.generate(&ImageReq { prompt: format!("{composed}. Style: {style}"), width: w, height: h, seed: Some(1000 + i as i64), style: style.clone() }).map_err(|e| e.msg)?;
                 model_used = g.model.clone(); licence = g.licence.clone(); usd = g.usd;
                 Ok(g.bytes)
             }).map_err(fatal)?;
@@ -238,6 +265,9 @@ Each narration is 1-2 sentences (max 35 words) spoken by a narrator. Each visual
 
 pub fn register(engine: &Engine, deps: Arc<Deps>) { engine.register(definition(deps)); }
 
+/// Same, with a story bible: {"characters": {id: description}, "locations": {id: description}}.
+pub fn input_with_bible(idea: &str, language: &str, shots: u32, bible: Value) -> Value { let mut v = input(idea, language, shots); v["bible"] = bible; v }
+
 /// Default input for a new film.
 pub fn input(idea: &str, language: &str, shots: u32) -> Value {
     json!({"idea": idea, "language": language, "shots": shots, "width": 1280, "height": 720, "fps": 30, "style": "cinematic, realistic, natural lighting"})
@@ -256,7 +286,7 @@ mod tests {
         fn health(&self) -> Result<(), ProviderError> { Ok(()) }
         fn complete(&self, _: &LlmRequest) -> Result<LlmResponse, ProviderError> {
             let t = self.0.lock().unwrap();
-            let shots: Vec<Value> = t.iter().map(|v| json!({"narration": format!("This is the narration for {v}."), "visual_prompt": format!("A wide cinematic view of {v} at dusk"), "seconds": 4})).collect();
+            let shots: Vec<Value> = t.iter().map(|v| json!({"narration": format!("This is the narration for {v}."), "visual_prompt": format!("A wide cinematic view of {v} at dusk"), "seconds": 4, "characters": [if v.contains("gate") { "ben" } else { "ava" }], "location": "mars"})).collect();
             Ok(LlmResponse { text: format!("Here you go:\n```json\n{}\n```", json!({"title": "Red Dust", "logline": "A city under Mars", "shots": shots})), input_tokens: 10, output_tokens: 10, model: "fake".into(), stop_reason: None })
         }
     }
@@ -309,6 +339,45 @@ mod tests {
         assert_eq!(v2["qa"]["passed"], json!(true));
         // a missing image provider fails clearly, no placeholder media
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    #[test]
+    fn editing_a_characters_wardrobe_regenerates_only_the_shots_that_show_them() {
+        if crate::ai::tts_sapi::installed_voices().is_empty() { eprintln!("SKIPPED: no Windows voices"); return; }
+        let db = Arc::new(Db::memory().unwrap());
+        let root = std::env::temp_dir().join(crate::ai::db::new_id("bible-test"));
+        let engine = Engine::new(db.clone());
+        let topics = Arc::new(Mutex::new(vec!["the landing site", "the buried gate", "the glowing city"]));
+        let imgs = Arc::new(AtomicUsize::new(0));
+        let (t2, i2) = (topics.clone(), imgs.clone());
+        let deps = Arc::new(Deps { db: db.clone(), assets: AssetStore::new(db.clone(), &root.join("assets")), out_dir: root.join("out"),
+            providers: Box::new(move || Providers { llm: Some(Arc::new(FakeLlm(t2.clone()))), image: Some(Arc::new(FakeImage(i2.clone()))), tts: Some(Arc::new(crate::ai::tts_sapi::SapiTts)), ..Default::default() }) });
+        register(&engine, deps);
+        let run = |bible: Value| -> Value {
+            let id = engine.start(WORKFLOW, &input_with_bible("a city under Mars", "en", 3, bible)).unwrap();
+            let apr = match engine.run(&id).unwrap() { RunState::WaitingApproval(a) => a, s => panic!("{s:?}") };
+            engine.approve(&apr, true).unwrap();
+            match engine.run(&id).unwrap() { RunState::Done(v) => v, s => panic!("{s:?}") }
+        };
+        let b1 = json!({"characters": {"ava": "a pilot in a red suit", "ben": "an engineer in a grey coat"}, "locations": {"mars": "red dust plain"}});
+        run(b1);
+        assert_eq!(imgs.load(Ordering::SeqCst), 3);
+        let b2 = json!({"characters": {"ava": "a pilot in a blue suit", "ben": "an engineer in a grey coat"}, "locations": {"mars": "red dust plain"}});
+        let before = imgs.load(Ordering::SeqCst);
+        let v = run(b2);
+        assert_eq!(imgs.load(Ordering::SeqCst) - before, 2, "ava appears in shots 1 and 3 only");
+        let cached: Vec<bool> = v["stills"].as_array().unwrap().iter().map(|s| s["cached"].as_bool().unwrap()).collect();
+        assert_eq!(cached, vec![false, true, false]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prompt_composition_injects_only_referenced_bible_entries() {
+        let b = json!({"characters": {"ava": "red suit", "ben": "grey coat"}, "locations": {"mars": "dust"}});
+        let p = compose_prompt(&json!({"visual_prompt": "A wide view", "characters": ["ava"], "location": "mars"}), &b);
+        assert!(p.contains("ava: red suit") && p.contains("location mars: dust") && !p.contains("grey coat"));
+        assert_eq!(compose_prompt(&json!({"visual_prompt": "x"}), &json!(null)), "x");
     }
 
     #[test]

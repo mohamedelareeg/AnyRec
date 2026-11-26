@@ -3,6 +3,10 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Milestone 3 (partial) + Films panel (26 Nov 2026)
+Done and verified: story bible (characters, locations) injected into every shot that references them, so editing one character's wardrobe regenerates only those shots (`ai::film::tests`, 51 Rust tests pass); Settings > "AI films (preview)" panel (capability cards, idea form, plan review with approve/reject, step progress, QA result, notes about what was missing) checked live in the app (`scripts/t_films.js`, 7/7) - start is refused with `CapabilityUnavailable` while no image provider exists.
+Not done: screenplay structure/storyboard images, continuity checks beyond prompt injection, Arabic translations of the new panel (strings are English only for now), and everything that needs real providers (image/video/music/Arabic voice), real LLM output, or platform apps (Milestones 4-9).
+
 ## Milestone 2 results (26 Nov 2026)
 Built: provider capability traits (`ai/capabilities.rs`), Windows SAPI text-to-speech (`tts_sapi.rs`), FFmpeg assembly + QA (`assemble.rs`), durable `thin_slice` workflow (`film.rs`: plan -> approval gate -> visuals -> narration -> music -> assemble -> qa).
 Verified (48 Rust tests pass): real English speech from installed Windows voices; 3-shot film assembly with burned subtitles, narration, ducked music, two-pass loudness (-14 +/- 1.5 LUFS), AI-disclosure metadata, .srt/.vtt/provenance sidecars; QA detects black/frozen/silent/wrong-loudness defects; end-to-end workflow with test doubles for LLM+image (tests only) and real TTS + real FFmpeg; editing one shot regenerates only that shot.
