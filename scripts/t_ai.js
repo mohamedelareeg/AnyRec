@@ -32,7 +32,7 @@ await setMode(startMode);
 const audit = await inv("ai_audit", { limit: 20 });
 ok("audit recorded allow / deny / ask / error", ["allow", "deny", "ask"].every((d) => audit.some((a) => a.decision === d)));
 // UI
-location.hash = "#/settings"; for (let i = 0; i < 40 && !q("[data-sec]"); i++) await sleep(300);
+location.hash = "#/settings"; for (let i = 0; i < 40 && !q('[data-sec="aicore"]'); i++) await sleep(300);
 sessionStorage.setItem("setsec", "aicore"); click(q('[data-sec="aicore"]')); await sleep(1200);
 ok("AI panel renders", !!q("#aicore .modes") && qa(".aitools > div").length === 39);
 click(qa("[data-mode]").find((b) => b.dataset.mode === "supervised")); await sleep(800);

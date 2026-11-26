@@ -4,6 +4,7 @@ import { toast, $, $$, icon, esc, confirmDialog } from "../ui.js";
 import { onLeave } from "../main.js";
 import { projectFromFilm } from "../studio/fromfilm.js";
 import { markdown } from "./agent-md.js";
+import { filesPanel } from "./agent-files.js";
 
 const MODEL_NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-haiku-5-5": "Claude Haiku 5.5" };
 const TOOL_NAMES = {
@@ -21,8 +22,9 @@ export async function renderAgent(el) {
   onLeave(() => { alive = false; clearTimeout(filmTimer); cancelAnimationFrame(frame); unlisten?.(); removeEventListener("keydown", onKey); });
 
   el.innerHTML = `<div class="ag">
-    <aside class="ag-side"><button class="btn pri" id="agNew">${icon("plus", 15)} <span>New chat</span></button><div id="agList" class="ag-list"></div></aside>
+    <aside class="ag-side"><button class="btn pri" id="agNew">${icon("plus", 15)} <span>New chat</span></button><div class="ag-tabs"><button class="on" data-tab="chats">Chats</button><button data-tab="files">Files</button></div><div id="agList" class="ag-list"></div><div id="agTree" class="ag-tree" hidden></div></aside>
     <section class="ag-main">
+      <div class="ag-editor" id="agEditor" hidden></div>
       <div class="ag-scroll" id="agScroll"><div class="ag-thread" id="agThread" aria-live="polite"></div></div>
       <div class="ag-composer">
         <div id="agBanner"></div>
@@ -57,7 +59,7 @@ export async function renderAgent(el) {
       <div class="ag-io"><small>Input</small><pre dir="ltr">${esc(running ? raw || "" : pretty(input))}</pre>${running ? "" : `<small>Result</small><pre dir="ltr">${esc(pretty(output))}</pre>`}</div></details>`;
   function itemHtml(x) {
     if (x.kind === "user") return `<div class="ag-user"><div dir="auto">${esc(x.text)}</div>${(x.files || []).map((f) => `<span class="ag-chip">${esc(f.id)} · ${esc(f.name)}</span>`).join("")}</div>`;
-    if (x.kind === "assistant") return `<div class="ag-ai">${markdown(x.text)}</div>`;
+    if (x.kind === "assistant") return `<div class="ag-ai">${markdown(x.text)}<button class="ag-copy" data-copy="${esc(x.text)}" title="Copy reply">Copy</button></div>`;
     if (x.kind === "thinking") return `<details class="ag-think"><summary>Thought for ${Math.max(1, x.seconds || 0)} s</summary><div dir="auto">${markdown(x.text)}</div></details>`;
     if (x.kind === "tool") return toolCard(x);
     if (x.kind === "error") return `<div class="ag-err">${icon("warn", 15)}<span dir="auto">${esc(x.text)}</span></div>`;
@@ -70,7 +72,9 @@ export async function renderAgent(el) {
   }
   function drawThread() {
     const items = session?.timeline || [];
-    thread.innerHTML = items.length || busy ? items.map(itemHtml).join("") + '<div id="agLive"></div>' : emptyHtml();
+    const again = !busy && chat && items.some((x) => x.kind === "user") ? `<div class="ag-again"><button class="btn sm" data-again="retry" title="Take back the last reply and ask again. What its tools already did stays done.">Retry reply</button><button class="btn sm" data-again="edit">Edit last message</button></div>` : "";
+    thread.innerHTML = items.length || busy ? items.map(itemHtml).join("") + '<div id="agLive"></div>' + again : emptyHtml();
+    $$("[data-again]", thread).forEach((b) => (b.onclick = () => takeBack(b.dataset.again === "retry")));
     $$("[data-idea]", thread).forEach((b) => (b.onclick = () => { input.value = b.dataset.idea; grow(); input.focus(); }));
     drawLive(); scroller.scrollTop = scroller.scrollHeight;
   }
@@ -107,8 +111,8 @@ export async function renderAgent(el) {
         <div class="row gap">${c.state === "pending" ? `<button class="btn pri sm" data-act="apply">${c.kind === "command" ? "Run" : "Apply"}</button><button class="btn sm" data-act="reject">Reject</button>` : c.state === "applied" && c.kind !== "command" ? '<button class="btn sm" data-act="undo">Undo</button>' : ""}</div></div>`).join("")}`;
   }
   function bindWorkspace(side) {
-    $("#wsClose", side)?.addEventListener("click", async () => { await api.workspaceOpen(""); loadWorkspace(); });
-    $$("[data-chg]", side).forEach((d) => $$("[data-act]", d).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api.workspaceDecide(d.dataset.chg, b.dataset.act); } catch (e) { toast(String(e), "err"); } loadWorkspace(); })));
+    $("#wsClose", side)?.addEventListener("click", async () => { await api.workspaceOpen(""); await loadWorkspace(); panel.refresh(); });
+    $$("[data-chg]", side).forEach((d) => $$("[data-act]", d).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api.workspaceDecide(d.dataset.chg, b.dataset.act); } catch (e) { toast(String(e), "err"); } await loadWorkspace(); panel.refresh(); })));
   }
 
   function drawRight() {
@@ -168,6 +172,7 @@ export async function renderAgent(el) {
     if (busy) return api.agentStop(chat);
     const text = input.value.trim(); if (!picked()?.ready || !picked().priced || (!text && !files.length)) return;
     const sent = files.slice();
+    panel.hide();
     busy = true; live = null; session ??= { timeline: [] }; syncSend();
     if (!session.timeline.length) drawThread();
     try {
@@ -201,7 +206,7 @@ export async function renderAgent(el) {
   async function drawList() {
     const list = await api.agentSessions(); if (!alive) return;
     $("#agList", el).innerHTML = list.map((s) => `<div class="ag-item ${s.id === chat ? "on" : ""}" data-chat="${esc(s.id)}"><span dir="auto">${esc(s.title)}</span><button data-del="${esc(s.id)}" title="Delete chat">${icon("trash", 13)}</button></div>`).join("");
-    $$("[data-chat]", el).forEach((d) => (d.onclick = (ev) => { if (!ev.target.closest("[data-del]")) open(d.dataset.chat); }));
+    $$("[data-chat]", el).forEach((d) => (d.onclick = (ev) => { if (ev.target.closest("[data-del]")) return; panel.hide(); open(d.dataset.chat); }));
     $$("[data-del]", el).forEach((b) => (b.onclick = async () => { if (await confirmDialog("Delete chat?", "The conversation is removed. Films and files it made are kept.")) { await api.agentDelete(b.dataset.del); if (chat === b.dataset.del) open(null); drawList(); } }));
   }
   async function open(id) {
@@ -213,16 +218,30 @@ export async function renderAgent(el) {
     const who = $("#agWho", el); who.value = session?.agent || ""; who.disabled = !!session?.messages?.length;
     const f = findFilm(session?.timeline || []); if (f) watchFilm(f).catch(() => {});
   }
+  async function takeBack(resend) {
+    if (busy || !chat) return;
+    if (resend && (!picked()?.ready || !picked().priced)) return toast("Connect a model first", "err");
+    try {
+      const got = await api.agentRewind(chat);
+      await open(chat);
+      // the text goes back into the box first, so it is never lost
+      input.value = got.text; files = got.files; drawFiles(); grow(); input.focus();
+      if (resend) await submit();
+    } catch (e) { toast(String(e), "err"); }
+  }
   function onKey(e) { if (e.key === "Escape" && busy && !document.querySelector(".overlay")) api.agentStop(chat); }
 
   function picked() { return info?.models.find((m) => m.ref === $("#agModel", el).value); }
-  $("#agNew", el).onclick = () => { open(null); input.focus(); };
+  $("#agNew", el).onclick = () => { panel.hide(); open(null); input.focus(); };
   $("#agSend", el).onclick = submit;
-  input.oninput = grow;
-  input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } };
+  const panel = filesPanel({ tree: $("#agTree", el), editor: $("#agEditor", el), chat: scroller, input, onMention: (t) => { input.value = `${input.value}${input.value && !/\s$/.test(input.value) ? " " : ""}${t} `; grow(); input.focus(); } });
+  $$("[data-tab]", el).forEach((b) => (b.onclick = () => { $$("[data-tab]", el).forEach((x) => x.classList.toggle("on", x === b)); const f = b.dataset.tab === "files"; $("#agTree", el).hidden = !f; $("#agList", el).hidden = f; if (f) panel.refresh().catch((e) => toast(String(e), "err")); }));
+  thread.addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (b) navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Copied", "ok"), () => toast("Could not copy", "err")); });
+  input.oninput = () => { grow(); panel.suggest(); };
+  input.onkeydown = (e) => { if (panel.key(e)) return; if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } };
   $("#agAttach", el).onclick = async () => { const f = await api.pickFile([{ name: "Media", extensions: FILE_TYPES }], true); if (!f) return; for (const x of [].concat(f)) { const p = typeof x === "string" ? x : x.path; if (!files.includes(p)) files.push(p); } drawFiles(); };
   addEventListener("keydown", onKey);
-  $("#agWs", el).onclick = async () => { try { const f = await api.pickFolder(); if (f) { await api.workspaceOpen(typeof f === "string" ? f : f.path); await loadWorkspace(); } } catch (e) { toast(String(e), "err"); } };
+  $("#agWs", el).onclick = async () => { try { const f = await api.pickFolder(); if (f) { await api.workspaceOpen(typeof f === "string" ? f : f.path); await loadWorkspace(); await panel.refresh(); } } catch (e) { toast(String(e), "err"); } };
 
   [info, status] = await Promise.all([api.agentInfo(), api.aiStatus()]);
   if (!alive) return;
@@ -242,6 +261,7 @@ export async function renderAgent(el) {
   if (!alive) return unlisten();
   await open(chat);
   await loadWorkspace();
+  await panel.refresh();
   const draft = sessionStorage.getItem("agentDraft"); // "Create with AI" from the hub
   if (draft) { sessionStorage.removeItem("agentDraft"); if (chat) await open(null); input.value = draft; grow(); }
   input.focus();

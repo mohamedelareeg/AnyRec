@@ -394,6 +394,14 @@ pub fn llm_set_default(model: String) -> Result<(), String> {
 #[tauri::command]
 pub fn workspace_view() -> Value { let db = &ai::core().db; json!({"root": ai::workspace::root(db).map(|p| p.to_string_lossy().to_string()), "changes": ai::workspace::changes(db)}) }
 #[tauri::command]
+pub fn workspace_files() -> Vec<String> { ai::workspace::files(&ai::core().db) }
+#[tauri::command]
+pub fn workspace_read_file(path: String) -> Result<Value, String> { ai::workspace::open_file(&ai::core().db, &path) }
+#[tauri::command]
+pub fn workspace_save_file(path: String, text: String, seen: String) -> Result<String, String> { ai::workspace::save_file(&ai::core().db, &path, &text, &seen) }
+#[tauri::command]
+pub fn agent_rewind(id: String) -> Result<Value, String> { ai::agent::rewind_saved(ai::core(), &id) }
+#[tauri::command]
 pub fn workspace_open(path: String) -> Result<(), String> { ai::workspace::set_root(&ai::core().db, &path, dirs::home_dir().as_deref()) }
 #[tauri::command]
 pub async fn workspace_decide(id: String, action: String) -> Result<Value, String> { tauri::async_runtime::spawn_blocking(move || ai::workspace::decide(&ai::core().db, &id, &action)).await.map_err(|e| e.to_string())? }

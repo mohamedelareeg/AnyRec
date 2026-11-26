@@ -3,6 +3,11 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## AI Studio workspace (26 Nov 2026)
+- File tree with filter, a plain-text editor (line numbers, Ctrl+S, conflict detection, drafts kept while the app runs), `@` mentions of files and rules with suggestions, retry reply, edit last message, copy reply. Change review and command runs were added with the workspace tools.
+- Verified: unit tests, `scripts/t_studio_ide.js` 15/15 in a packaged debug build against a stand-in model server. **No real model.**
+- Not an IDE like Cursor: no syntax highlighting, multiple tabs, code completion, inline AI edits, language servers, debugger, terminal panel, git view, codebase indexing or semantic search. Retry does not undo what tools already did.
+
 ## Rule files and rules editor (26 Nov 2026)
 - `ai/rulefiles.rs`: `.anyrec/rules`, `.cursor/rules` (`description`, `globs`, `alwaysApply`), `AGENTS.md` and `.cursorrules` in the workspace. Four kinds: every chat, matching files, loaded by the agent (`rule.load`), or called with `@name`. Off until the user reviews and enables each file; a changed file switches off; instruction-hijacking text is refused.
 - Settings > Rules & hooks: create, edit, delete (Recycle Bin) rule files; edit the app's own rules.

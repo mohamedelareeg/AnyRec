@@ -116,6 +116,36 @@ pub fn read(db: &Db, path: &str, from: usize, lines: usize) -> Result<Value, Str
     Ok(out)
 }
 
+// ---- the user's own editor ----
+/// Every file the workspace shows, as relative paths.
+pub fn files(db: &Db) -> Vec<String> { let Some(r) = root(db) else { return vec![] }; let mut out = vec![]; walk(&r, &r, 12, &mut out, 3000); out.retain(|f| !f.ends_with('/')); out }
+/// A whole file and the mark of its content.
+pub fn open_file(db: &Db, path: &str) -> Result<Value, String> { let t = read_text(&resolve(db, path)?)?; Ok(json!({"text": t, "hash": hash_value(&json!(t))})) }
+/// Save what the user typed, unless the file changed since they opened it. Returns the new mark.
+pub fn save_file(db: &Db, path: &str, text: &str, seen: &str) -> Result<String, String> {
+    let p = resolve(db, path)?;
+    if text.len() as u64 > MAX_FILE { return Err("the file would be larger than 1 MB".into()); }
+    if hash_value(&json!(read_text(&p)?)) != seen { return Err("the file changed on disk since you opened it; reload it first".into()); }
+    std::fs::write(&p, text).map_err(|e| format!("could not save: {e}"))?;
+    audit(db, "save", path);
+    Ok(hash_value(&json!(text)))
+}
+/// Files the user named in a message as @path or @"path with spaces": their contents, to send along.
+pub fn mentioned(db: &Db, message: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for (i, _) in message.match_indices('@') {
+        if message[..i].chars().next_back().is_some_and(|c| !c.is_whitespace() && c != '(') { continue; }
+        let rest = &message[i + 1..];
+        let path = match rest.strip_prefix('"') { Some(q) => q.split('"').next().unwrap_or(""), None => rest.split(char::is_whitespace).next().unwrap_or("").trim_end_matches(['.', ',', ':', ';', '!', '?', ')', '،', '؟']) };
+        if path.is_empty() || out.len() >= 5 || out.iter().any(|x| x.0 == path) { continue; }
+        let Ok(t) = resolve(db, path).and_then(|p| read_text(&p)) else { continue };
+        let mut text: String = t.chars().take(8000).collect();
+        if text.len() < t.len() { text.push_str("\n[shortened: read the rest with files__read]"); }
+        out.push((path.to_string(), super::hooks::redact(&text).0));
+    }
+    out
+}
+
 // ---- proposals ----
 fn load(db: &Db) -> Vec<Value> { db.kv_get("workspace:changes").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
 fn store(db: &Db, mut v: Vec<Value>) -> Result<(), String> {
@@ -306,6 +336,19 @@ mod tests {
         assert!(decide(&db, &id, "undo").is_err());
         let (ok, out) = run_command(&d, "Start-Sleep 30", std::time::Duration::from_millis(500)).unwrap();
         assert!(!ok && out.contains("time limit"));
+    }
+
+    #[test]
+    fn the_user_can_edit_with_conflict_detection_and_mention_files() {
+        let (db, d) = setup();
+        assert_eq!(files(&db), vec!["src/a.txt"]);
+        let o = open_file(&db, "src/a.txt").unwrap();
+        let h = save_file(&db, "src/a.txt", "mine", o["hash"].as_str().unwrap()).unwrap();
+        assert!(save_file(&db, "src/a.txt", "stale", o["hash"].as_str().unwrap()).unwrap_err().contains("changed"));
+        assert!(save_file(&db, ".env", "x", &h).is_err() && open_file(&db, "../outside.txt").is_err());
+        std::fs::write(d.join("b c.md"), "spaced").unwrap();
+        let m = mentioned(&db, "look at @src/a.txt, and @\"b c.md\" but not me@src/a.txt, @.env or @../outside.txt");
+        assert_eq!(m, vec![("src/a.txt".to_string(), "mine".to_string()), ("b c.md".to_string(), "spaced".to_string())]);
     }
 
     #[test]
