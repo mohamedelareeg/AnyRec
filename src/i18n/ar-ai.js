@@ -240,4 +240,13 @@ export const AR_AI = {
   "Open AI models": "فتح نماذج الذكاء الاصطناعي",
   "Language models": "النماذج اللغوية",
   "Connect a model before the agent can chat.": "اربط نموذجًا قبل أن يتمكن المساعد من المحادثة.",
+  "Open a workspace folder": "فتح مجلد عمل",
+  "Workspace": "مجلد العمل",
+  "The agent can read files here; what it reads is sent to the model.": "يستطيع المساعد قراءة الملفات هنا، وما يقرأه يُرسل إلى النموذج.",
+  "Close folder": "إغلاق المجلد",
+  "Apply": "تطبيق",
+  "Run": "تشغيل",
+  "Undo": "تراجع",
+  "Output": "المخرجات",
+  "Command": "أمر",
 };

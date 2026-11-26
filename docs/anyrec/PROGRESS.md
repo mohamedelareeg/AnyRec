@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Workspace tools and system prompt (26 Nov 2026)
+- `ai/workspace.rs`: the user opens a folder; agents list, search and read it, and queue edits, new files and PowerShell commands that only the user's click applies; applied edits can be undone. Key files, `.git`, dependency folders and links leading outside are excluded.
+- Longer system prompt (working method, honesty, files, safety), with extra tool-protocol notes for local and non-Anthropic models.
+- Verified: unit tests, `scripts/t_workspace.js` 10/10 in a packaged debug build. No real model has used the tools or the prompt, so the prompt's quality is untested.
+- Limits: one folder; no delete or rename; text files up to 1 MB; an approved command is not sandboxed and can do anything the user can; external agents using AnyRec's MCP server can also read the open folder and queue proposals.
+
 ## All model providers (26 Nov 2026)
 - `ai/llm.rs`: Anthropic, OpenAI, Google Gemini (compatible endpoint), OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio and custom OpenAI-compatible providers. The agent, helpers, film writing and `llm.complete` use any of them. Settings > AI models.
 - Adapts to the service: drops or renames a rejected setting, retries rate limits, estimates tokens when none are reported. Keys are per provider and bound to its address. Loopback providers count as free.

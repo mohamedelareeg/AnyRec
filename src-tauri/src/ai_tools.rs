@@ -18,6 +18,7 @@ pub fn register(core: &Core) {
     crate::ai_capabilities::register_agent_tools(core);
     crate::ai_automation::register_tools(core);
     crate::ai_capabilities::register_world_tools(core);
+    ai::workspace::register_tools(core);
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
     core.tools.register(Tool::new(
@@ -388,3 +389,11 @@ pub fn llm_set_default(model: String) -> Result<(), String> {
     if !ai::llm::models(db, &p).contains(&m) { return Err("unknown model".into()); }
     db.kv_set("llm:default", &model)
 }
+
+// ---- Workspace folder ----
+#[tauri::command]
+pub fn workspace_view() -> Value { let db = &ai::core().db; json!({"root": ai::workspace::root(db).map(|p| p.to_string_lossy().to_string()), "changes": ai::workspace::changes(db)}) }
+#[tauri::command]
+pub fn workspace_open(path: String) -> Result<(), String> { ai::workspace::set_root(&ai::core().db, &path, dirs::home_dir().as_deref()) }
+#[tauri::command]
+pub async fn workspace_decide(id: String, action: String) -> Result<Value, String> { tauri::async_runtime::spawn_blocking(move || ai::workspace::decide(&ai::core().db, &id, &action)).await.map_err(|e| e.to_string())? }

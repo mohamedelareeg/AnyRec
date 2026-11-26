@@ -9,7 +9,7 @@ const MODEL_NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5":
 const TOOL_NAMES = {
   "studio.capabilities": "Check what is connected", "film.script": "Prepare the film", "film.start": "Start a film", "film.status": "Check the film", "film.wait": "Wait for the film",
   "media.list": "Look through your library", "media.delete": "Move recordings to the Recycle Bin", "footage.analyze": "Analyse footage", "footage.cut": "Cut footage",
-  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "agent_delegate": "Call helpers", "agent.delegate": "Call helpers", "automation.list": "List automations", "automation.propose": "Suggest an automation", "world.query": "Check the app's state", "agent.list": "List agents", "agent.propose": "Suggest an agent", "skill.load": "Load a skill", "skill.read": "Read a skill file", "skill.propose": "Suggest a skill", "rule.list": "Read your rules", "rule.propose": "Suggest a rule", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
+  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "agent_delegate": "Call helpers", "agent.delegate": "Call helpers", "automation.list": "List automations", "automation.propose": "Suggest an automation", "world.query": "Check the app's state", "files.list": "List files", "files.search": "Search files", "files.read": "Read a file", "files.propose_edit": "Propose an edit", "files.propose_file": "Propose a file", "files.propose_command": "Propose a command", "files.changes": "Check proposed changes", "agent.list": "List agents", "agent.propose": "Suggest an agent", "skill.load": "Load a skill", "skill.read": "Read a skill file", "skill.propose": "Suggest a skill", "rule.list": "Read your rules", "rule.propose": "Suggest a rule", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
 };
 const IDEAS = ["Make a 30-second product intro from the files I attach", "Write a three-shot script about our new feature, then prepare the film", "Find the silent and frozen parts in my latest recording"];
 const FILE_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "aac", "flac", "ogg"];
@@ -31,6 +31,7 @@ export async function renderAgent(el) {
           <textarea id="agInput" rows="1" dir="auto" placeholder="Describe the video you want…" aria-label="Message"></textarea>
           <div class="ag-bar">
             <button class="ibtn" id="agAttach" title="Attach pictures, videos or audio">${icon("plus", 17)}</button>
+            <button class="ibtn" id="agWs" title="Open a workspace folder">${icon("folder", 17)}</button>
             <select class="sel" id="agMode" title="How much the agent may do without asking"></select>
             <select class="sel" id="agWho" title="Which agent answers. Fixed for the chat."></select>
             <select class="sel" id="agModel" title="Model"></select>
@@ -91,9 +92,28 @@ export async function renderAgent(el) {
   }
   const paint = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; drawLive(); }); };
 
+  let ws = { root: null, changes: [] };
+  async function loadWorkspace() { const next = await api.workspaceView(); if (!alive) return; const changed = JSON.stringify(next) !== JSON.stringify(ws); ws = next; $("#agWs", el).classList.toggle("on", !!ws.root); if (changed) drawRight(); }
+  const diff = (c) => {
+    const lines = (t, k) => String(t ?? "").replace(/\r/g, "").split("\n").map((l) => `<div class="${k}">${k === "del" ? "-" : "+"} ${esc(l)}</div>`).join("");
+    if (c.kind === "command") return `<pre class="wsdiff" dir="ltr">${esc(c.command)}</pre>${c.output ? `<details><summary>Output</summary><pre class="wsdiff" dir="ltr">${esc(c.output)}</pre></details>` : ""}`;
+    return `<pre class="wsdiff" dir="ltr">${c.kind === "edit" ? lines(c.old, "del") : ""}${lines(c.new, "add")}</pre>`;
+  };
+  function workspaceHtml() {
+    if (!ws.root) return "";
+    const list = ws.changes.slice().reverse().slice(0, 15);
+    return `<div class="grp">Workspace</div><small class="mut wsroot" dir="ltr">${esc(ws.root)}</small><small class="mut">The agent can read files here; what it reads is sent to the model.</small><button class="btn sm" id="wsClose">Close folder</button>
+      ${list.map((c) => `<div class="wschg ${esc(c.state)}" data-chg="${esc(c.id)}"><b dir="ltr">${c.kind === "command" ? "Command" : esc(c.path)}</b> <em>${c.kind === "file" ? (c.replaces ? "rewrites the file · " : "new file · ") : ""}${esc(c.state)}</em><small dir="auto">${esc(c.why || "")}</small>${diff(c)}
+        <div class="row gap">${c.state === "pending" ? `<button class="btn pri sm" data-act="apply">${c.kind === "command" ? "Run" : "Apply"}</button><button class="btn sm" data-act="reject">Reject</button>` : c.state === "applied" && c.kind !== "command" ? '<button class="btn sm" data-act="undo">Undo</button>' : ""}</div></div>`).join("")}`;
+  }
+  function bindWorkspace(side) {
+    $("#wsClose", side)?.addEventListener("click", async () => { await api.workspaceOpen(""); loadWorkspace(); });
+    $$("[data-chg]", side).forEach((d) => $$("[data-act]", d).forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api.workspaceDecide(d.dataset.chg, b.dataset.act); } catch (e) { toast(String(e), "err"); } loadWorkspace(); })));
+  }
+
   function drawRight() {
     const side = $("#agRight", el), plan = session?.plan || [];
-    side.hidden = !plan.length && !film; if (side.hidden) return;
+    side.hidden = !plan.length && !film && !ws.root; if (side.hidden) return;
     const res = film?.result, shots = film?.plan?.shots || [];
     const media = (i) => film?.input?.media?.[i]?.visual;
     side.innerHTML = `${plan.length ? `<div class="grp">Plan</div><ul class="ag-plan">${plan.map((s) => `<li class="${esc(s.status)}"><i></i><span dir="auto">${esc(s.title)}</span></li>`).join("")}</ul>` : ""}
@@ -105,7 +125,8 @@ export async function renderAgent(el) {
         ${film.approval ? `<div class="row gap"><button class="btn pri" id="agOk">Approve and produce</button><button class="btn" id="agNo">Reject</button></div>` : ""}
         ${res?.out ? `<video controls preload="metadata" src="${esc(api.srcPath(res.out))}"></video>
           ${res.qa ? `<div class="fqa ${res.qa.passed ? "ok" : "bad"}">Quality check ${res.qa.passed ? "passed" : "found issues: " + esc(res.qa.issues.join("; "))}</div>` : ""}
-          <div class="row gap wrap"><button class="btn pri sm" id="agStudio">Open in Studio</button><button class="btn sm" id="agFolder">Show in folder</button></div>` : ""}` : ""}`;
+          <div class="row gap wrap"><button class="btn pri sm" id="agStudio">Open in Studio</button><button class="btn sm" id="agFolder">Show in folder</button></div>` : ""}` : ""}${workspaceHtml()}`;
+    bindWorkspace(side);
     $("#agOk", side)?.addEventListener("click", () => decide(true));
     $("#agNo", side)?.addEventListener("click", () => decide(false));
     $("#agStudio", side)?.addEventListener("click", async () => { try { const p = projectFromFilm(res); await api.studioSave(p.id, p); sessionStorage.setItem("studioOpen", p.id); location.hash = "#/studio"; } catch (e) { toast(String(e), "err"); } });
@@ -162,6 +183,7 @@ export async function renderAgent(el) {
     chat ??= e.chat;
     if (e.type === "item") { session ??= { timeline: [] }; session.timeline.push(e.item); const was = nearBottom(); const slot = $("#agLive", thread);
       if (!slot) drawThread(); else { slot.insertAdjacentHTML("beforebegin", itemHtml(e.item)); if (e.item.kind === "thinking" && live) live.thinking = ""; if (e.item.kind === "assistant" && live) live.text = ""; if (e.item.kind === "tool" && live) live.tools = live.tools.filter((t) => t.id !== e.item.id); paint(); follow(was); }
+      if (e.item.kind === "tool" && String(e.item.name).startsWith("files.")) loadWorkspace().catch(() => {});
       const f = findFilm([e.item]); if (f) watchFilm(f).catch(() => {}); }
     else if (e.type === "turn_start") { busy = true; live = { thinking: "", text: "", tools: [], since: Date.now() }; syncSend(); paint(); }
     else if (e.type === "thinking" && live) { live.thinking += e.delta; paint(); }
@@ -200,6 +222,7 @@ export async function renderAgent(el) {
   input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } };
   $("#agAttach", el).onclick = async () => { const f = await api.pickFile([{ name: "Media", extensions: FILE_TYPES }], true); if (!f) return; for (const x of [].concat(f)) { const p = typeof x === "string" ? x : x.path; if (!files.includes(p)) files.push(p); } drawFiles(); };
   addEventListener("keydown", onKey);
+  $("#agWs", el).onclick = async () => { try { const f = await api.pickFolder(); if (f) { await api.workspaceOpen(typeof f === "string" ? f : f.path); await loadWorkspace(); } } catch (e) { toast(String(e), "err"); } };
 
   [info, status] = await Promise.all([api.agentInfo(), api.aiStatus()]);
   if (!alive) return;
@@ -218,6 +241,7 @@ export async function renderAgent(el) {
   unlisten = await api.on("agent-event", onEvent);
   if (!alive) return unlisten();
   await open(chat);
+  await loadWorkspace();
   const draft = sessionStorage.getItem("agentDraft"); // "Create with AI" from the hub
   if (draft) { sessionStorage.removeItem("agentDraft"); if (chat) await open(null); input.value = draft; grow(); }
   input.focus();

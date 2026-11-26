@@ -31,6 +31,7 @@ pub mod tasks;
 pub mod tts_sapi;
 pub mod tools;
 pub mod workflow;
+pub mod workspace;
 pub mod world;
 
 use std::{
