@@ -290,6 +290,52 @@ export async function renderSettings(el) {
       try { await api.setPlugin(name, on); renderPlugins(); } catch (e) { toast(String(e), "err"); }
     }));
   }
+  const RULE_KINDS = { always: "Every chat", files: "Matching files", requested: "When the agent needs it", manual: "Only when you write @name" };
+  // the front matter the editor writes and reads
+  const ruleText = (f) => `---\ndescription: ${f.description.replace(/[\r\n]+/g, " ")}\nglobs: ${f.globs}\nalwaysApply: ${f.always}\n---\n\n${f.body.trim()}\n`;
+  async function renderRuleFiles(edit) {
+    const d = await api.ruleFiles(); const box = $("#rfiles", el); if (!box) return;
+    const open = `<button class="btn sm" id="rfopen">${d.root ? "Change folder" : "Open a workspace folder"}</button>`;
+    const pick = async () => { try { const f = await api.pickFolder(); if (f) { await api.workspaceOpen(typeof f === "string" ? f : f.path); renderRuleFiles(); } } catch (e) { toast(String(e), "err"); } };
+    if (!d.root) { box.innerHTML = `<p class="mut">Rules kept with a project, including Cursor's .cursor/rules. Open its folder to see them.</p>${open}`; $("#rfopen", box).onclick = pick; return; }
+    box.innerHTML = `<p class="mut" dir="ltr">${esc(d.root)}</p><div class="row gap wrap"><button class="btn sm pri" id="rfnew">New rule file</button>${open}</div><div id="rfedit"></div>
+      ${d.files.length ? d.files.map((f) => `<div class="capr ${f.enabled ? "ready" : "disabled"}" data-rf="${esc(f.path)}"><div class="grow"><b dir="ltr">${esc(f.path)}</b> <span class="capst">${f.enabled ? "on" : f.changed ? "changed, off" : "off"}</span><div dir="auto">${esc(f.description || f.body.slice(0, 160))}</div>
+        <small class="mut">${esc(RULE_KINDS[f.kind])}${f.globs.length ? ` · <span dir="ltr">${esc(f.globs.join(", "))}</span>` : ""}${f.problem ? ` · ${esc(f.problem)}` : ""}</small><pre class="skbody" dir="auto" hidden></pre></div>
+        <button class="btn sm" data-rfedit>Edit</button><button class="btn sm" data-rfdel>Delete</button><button class="btn sm ${f.enabled ? "" : "pri"}" data-rfon="${f.enabled ? "" : "1"}">${f.enabled ? "Disable" : "Review and enable"}</button></div>`).join("") : '<div class="mut">No rule files in this folder yet.</div>'}`;
+    $("#rfopen", box).onclick = pick;
+    const editor = (path, text) => {
+      const isNew = path === null, plain = !isNew && /^(AGENTS\.md|\.cursorrules)$/.test(path), f = d.files.find((x) => x.path === path);
+      const fm = !plain && (isNew || /^﻿?---/.test(text));
+      const out = $("#rfedit", box);
+      out.innerHTML = `<div class="rfed">${isNew ? `<div class="row gap"><span class="mut" dir="ltr">.anyrec/rules/</span><input class="in" id="rfname" dir="ltr" placeholder="name" style="width:200px"><span class="mut">.mdc</span></div>` : `<b dir="ltr">${esc(path)}</b>`}
+        ${fm ? `<input class="in" id="rfdesc" placeholder="Description: when should this apply?" value="${esc(f?.description ?? "")}"><input class="in" id="rfglobs" dir="ltr" placeholder="File patterns, for example src/**/*.ts, *.md" value="${esc(f?.globs.join(", ") ?? "")}"><label><input type="checkbox" id="rfalways" ${f?.kind === "always" ? "checked" : ""}> Apply in every chat</label>` : ""}
+        <textarea class="in mcjson" id="rfbody" dir="auto" rows="12" spellcheck="false"></textarea>
+        <div class="row gap"><button class="btn pri sm" id="rfsave">Save file</button><button class="btn sm" id="rfclose">Close</button></div></div>`;
+      $("#rfbody", out).value = fm ? (f?.body ?? "") : text;
+      $("#rfclose", out).onclick = () => (out.innerHTML = "");
+      $("#rfsave", out).onclick = async () => {
+        const to = isNew ? `.anyrec/rules/${$("#rfname", out).value.trim()}.mdc` : path;
+        if (isNew && (!/^[^\\/:*?"<>|]+$/.test($("#rfname", out).value.trim()) || d.files.some((x) => x.path === to))) return toast("Give the file a new, simple name", "err");
+        const body = $("#rfbody", out).value;
+        const full = fm ? ruleText({ description: $("#rfdesc", out).value.trim(), globs: $("#rfglobs", out).value.trim(), always: $("#rfalways", out).checked, body }) : body;
+        try { await api.ruleFileSave(to, full); toast("Saved", "ok"); renderRuleFiles(); } catch (e) { toast(String(e), "err"); }
+      };
+    };
+    $("#rfnew", box).onclick = () => editor(null, "");
+    $$("[data-rf]", box).forEach((row) => {
+      const path = row.dataset.rf, body = row.querySelector(".skbody");
+      row.querySelector("[data-rfedit]").onclick = async () => { try { editor(path, await api.ruleFileRead(path)); } catch (e) { toast(String(e), "err"); } };
+      row.querySelector("[data-rfdel]").onclick = async () => { if (await confirmDialog("Delete rule file?", `${path} is moved to the Recycle Bin.`, "Delete")) { try { await api.ruleFileDelete(path); } catch (e) { toast(String(e), "err"); } renderRuleFiles(); } };
+      row.querySelector("[data-rfon]").onclick = async (e) => {
+        try {
+          const on = !!e.currentTarget.dataset.rfon, text = await api.ruleFileRead(path);
+          // the whole file is shown before it is switched on
+          if (on && body.hidden) { body.textContent = text; body.hidden = false; e.target.textContent = "Enable"; row.dataset.seen = text; return; }
+          await api.ruleFileEnable(path, on, on ? row.dataset.seen : text); renderRuleFiles();
+        } catch (err) { toast(String(err), "err"); renderRuleFiles(); }
+      };
+    });
+  }
   async function renderRules() {
     const d = await api.rulesList(); const box = $("#rules", el); if (!box) return;
     const opt = (list) => list.map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
@@ -301,8 +347,9 @@ export async function renderSettings(el) {
       <div class="row gap wrap" id="rspec" hidden style="margin-top:8px"><select class="in" id="rplat">${opt([["publish", "All platforms"], ["publish:youtube", "YouTube"], ["publish:tiktok", "TikTok"], ["publish:instagram", "Instagram"]])}</select>
         <select class="in" id="rtype">${opt([["required_text", "Must contain"], ["banned_words", "Must not contain"], ["max_length", "Maximum length"]])}</select>
         <select class="in" id="rfield">${opt([["caption", "Caption"], ["title", "Title"]])}</select><input class="in" id="rval" placeholder="text, words separated by commas, or a number" style="width:260px"></div>
-      <div class="rowa"><button class="btn pri" id="radd">Add rule</button> <button class="btn sm" id="rimp">Import AGENTS.md</button> <button class="btn sm" id="rexp">Export</button> <span class="mut">Agent digest about ${d.digestTokens} tokens</span></div>
+      <div class="rowa"><button class="btn pri" id="radd">Add rule</button> <button class="btn sm" id="rcancel" hidden>Cancel editing</button> <button class="btn sm" id="rimp">Import AGENTS.md</button> <button class="btn sm" id="rexp">Export</button> <span class="mut">Agent digest about ${d.digestTokens} tokens</span></div>
       ${d.problems.length ? d.problems.map((p) => `<div class="fqa bad">${esc(p.problem)}: ${esc(p.ids.map((i) => d.rules.find((r) => r.id === i)?.text).join(" / "))}</div>`).join("") : ""}
+      <div class="sg">Project rule files</div><div id="rfiles"><div class="mut">Loading…</div></div>
       <div class="sg">Your rules</div>
       ${d.rules.length ? d.rules.map((r) => `<div class="capr ${r.enabled ? "ready" : "disabled"}" data-rule="${esc(r.id)}"><div class="grow"><span dir="auto">${esc(r.text)}</span> <span class="capst">${r.enabled ? "on" : "off"}</span><small class="mut">${esc(r.scope)} · ${esc(r.applies)} · ${esc(r.enforcement)} · added by ${esc(r.author)}</small></div><button class="btn sm" data-rdel>Remove</button><button class="btn sm ${r.enabled ? "" : "pri"}" data-ron="${r.enabled ? "" : "1"}">${r.enabled ? "Disable" : "Enable"}</button></div>`).join("") : '<div class="mut">No rules yet.</div>'}
       <div class="sg">Hooks</div>
@@ -312,8 +359,19 @@ export async function renderSettings(el) {
     $("#radd", box).onclick = () => run(() => {
       const v = (id) => $(id, box).value.trim(), kind = v("#rkind"), type = v("#rtype"), val = v("#rval");
       const spec = kind === "guidance" ? null : { type, field: v("#rfield"), ...(type === "max_length" ? { limit: Number(val) || 0 } : type === "banned_words" ? { words: val.split(",").map((x) => x.trim()).filter(Boolean) } : { text: val }) };
-      return api.ruleAdd({ text: v("#rtext"), scope: v("#rscope"), applies: kind === "guidance" ? "agent" : v("#rplat"), enforcement: kind, spec });
+      const old = d.rules.find((r) => r.id === editing);
+      const rule = { text: v("#rtext"), scope: v("#rscope"), applies: kind === "guidance" ? (old?.enforcement === "guidance" ? old.applies : "agent") : v("#rplat"), enforcement: kind, spec, priority: old?.priority ?? 0 };
+      const id = editing; editing = null;
+      return old ? api.ruleUpdate(id, rule) : api.ruleAdd(rule);
     });
+    let editing = null;
+    const stopEditing = () => { editing = null; $("#radd", box).textContent = "Add rule"; $("#rcancel", box).hidden = true; $("#rtext", box).value = ""; };
+    $("#rcancel", box).onclick = stopEditing;
+    $$("[data-rule]", box).forEach((row) => { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = "Edit"; b.dataset.redit = ""; row.querySelector("[data-rdel]").before(b);
+      b.onclick = () => { const r = d.rules.find((x) => x.id === row.dataset.rule); editing = r.id; $("#rtext", box).value = r.text; $("#rscope", box).value = r.scope; $("#rkind", box).value = r.enforcement; $("#rspec", box).hidden = r.enforcement === "guidance";
+        if (r.spec) { $("#rplat", box).value = r.applies; $("#rtype", box).value = r.spec.type; $("#rfield", box).value = r.spec.field ?? "caption"; $("#rval", box).value = r.spec.limit ?? r.spec.words?.join(", ") ?? r.spec.text ?? ""; }
+        $("#radd", box).textContent = "Save changes"; $("#rcancel", box).hidden = false; $("#rtext", box).focus(); }; });
+    renderRuleFiles();
     $("#rimp", box).onclick = () => run(async () => { const f = await api.pickFile([{ name: "Markdown", extensions: ["md"] }]); if (!f) return; toast(`Imported ${await api.rulesImport(typeof f === "string" ? f : f.path)} rule(s), switched off`, "ok"); });
     $("#rexp", box).onclick = () => run(async () => toast(`Saved ${await api.rulesExport()}`, "ok"));
     $$("[data-rule]", box).forEach((r) => { const id = r.dataset.rule; r.querySelector("[data-ron]").onclick = (e) => { const on = !!e.currentTarget.dataset.ron; run(() => api.ruleEnable(id, on)); }; r.querySelector("[data-rdel]").onclick = async () => { if (await confirmDialog("Remove rule?", r.querySelector("span").textContent, "Remove")) run(() => api.ruleRemove(id)); }; });

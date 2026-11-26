@@ -110,7 +110,10 @@ pub fn read(db: &Db, path: &str, from: usize, lines: usize) -> Result<Value, Str
         if text.len() + l.len() > 10_000 && shown > 0 { break; }
         text.push_str(&format!("{}\t{}\n", i + 1, l.chars().take(2000).collect::<String>())); shown += 1;
     }
-    Ok(json!({"path": path, "from": from, "shown": shown, "totalLines": total, "text": text}))
+    let mut out = json!({"path": path, "from": from, "shown": shown, "totalLines": total, "text": text});
+    let rules = super::rulefiles::for_file(db, path);
+    if !rules.is_empty() { out["projectRules"] = json!(rules); }
+    Ok(out)
 }
 
 // ---- proposals ----

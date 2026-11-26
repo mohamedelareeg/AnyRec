@@ -100,5 +100,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Multiple model providers (hosted, local, custom) | IMPLEMENTED-UNVERIFIED (stand-in servers only; no real provider called) | `ai::llm::tests`, `scripts/t_models.js` |
 | Workspace folder: read, search, reviewed edits and commands | IMPLEMENTED+VERIFIED (no live model) | `ai::workspace::tests`, `scripts/t_workspace.js` |
 | MCP configuration editor, resources, prompts, logs | IMPLEMENTED+VERIFIED (test server only; no OAuth) | `ai::mcp_config::tests`, `scripts/t_mcp_config.js` |
+| Project rule files (Cursor format) and rules editor | IMPLEMENTED+VERIFIED (no live model) | `ai::rulefiles::tests`, `scripts/t_rulefiles.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

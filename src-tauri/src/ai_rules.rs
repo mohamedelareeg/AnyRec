@@ -1,9 +1,10 @@
 //! Rule tools for agents (propose only) and the commands behind Settings > Rules & hooks and the plugin switches.
-use crate::ai::{self, assets::hash_value, hooks, rules::{self, Rule}, tools::Tool, Core, perm::SideEffect};
+use crate::ai::{self, assets::hash_value, hooks, rulefiles, rules::{self, Rule}, tools::Tool, Core, perm::SideEffect};
 use serde_json::{json, Value};
 
 pub fn register_tools(core: &Core) {
     core.tools.register(Tool::new("rule.list", "The user's rules, in order of precedence.", SideEffect::Read, json!({"type": "object"}), |core, _| Ok(json!(rules::list(&core.db)))));
+    core.tools.register(Tool::new("rule.load", "Read a project rule the user switched on, by name.", SideEffect::Read, json!({"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}), |core, a| rulefiles::get(&core.db, a["name"].as_str().unwrap_or("")).map(|r| json!({"name": r.name, "text": r.body}))));
     core.tools.register(Tool::new("rule.propose", "Suggest a lasting rule the user stated. It stays switched off until the user turns it on in Settings > Rules & hooks.", SideEffect::Write,
         json!({"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "scope": {"type": "string"}, "applies": {"type": "string"}, "enforcement": {"type": "string", "enum": ["guidance", "check", "block"]}, "spec": {"type": "object"}}}),
         |core, a| {
@@ -21,6 +22,18 @@ pub fn rules_list() -> Value {
 }
 #[tauri::command]
 pub fn rule_add(rule: Rule) -> Result<String, String> { rules::add(&ai::core().db, "user", rule) }
+#[tauri::command]
+pub fn rule_update(id: String, rule: Rule) -> Result<(), String> { rules::update(&ai::core().db, &id, rule) }
+#[tauri::command]
+pub fn rulefiles_list() -> Value { let db = &ai::core().db; json!({"root": ai::workspace::root(db).map(|p| p.to_string_lossy().to_string()), "files": rulefiles::list(db)}) }
+#[tauri::command]
+pub fn rulefile_read(path: String) -> Result<String, String> { rulefiles::read(&ai::core().db, &path) }
+#[tauri::command]
+pub fn rulefile_save(path: String, text: String) -> Result<(), String> { rulefiles::save(&ai::core().db, &path, &text) }
+#[tauri::command]
+pub fn rulefile_enable(path: String, on: bool, text: String) -> Result<(), String> { rulefiles::enable(&ai::core().db, &path, on, &text) }
+#[tauri::command]
+pub fn rulefile_delete(path: String) -> Result<(), String> { trash::delete(rulefiles::file_of(&ai::core().db, &path)?).map_err(|e| format!("could not move it to the Recycle Bin: {e}")) }
 #[tauri::command]
 pub fn rule_enable(id: String, on: bool) -> Result<(), String> { rules::set_enabled(&ai::core().db, &id, on) }
 #[tauri::command]

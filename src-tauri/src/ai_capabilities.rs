@@ -27,6 +27,7 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("automation.propose", &["every day", "every week", "when", "automate", "recurring", "أتمتة", "كل أسبوع"], &[]),
     ("files.search", &["code", "search files", "project", "كود", "ملفات", "بحث"], &[]),
     ("files.propose_edit", &["edit file", "fix", "change code", "تعديل ملف"], &[]),
+    ("rule.load", &["project rule", "cursor rules", "قاعدة المشروع"], &[]),
     ("files.list", &["list files", "folder", "قائمة الملفات", "مجلد"], &[]),
     ("files.read", &["read file", "open file", "قراءة ملف"], &[]),
     ("files.propose_file", &["new file", "create file", "ملف جديد"], &[]),

@@ -23,6 +23,7 @@ pub mod llm;
 pub mod perm;
 pub mod provider;
 pub mod registry;
+pub mod rulefiles;
 pub mod router;
 pub mod rules;
 pub mod secrets;

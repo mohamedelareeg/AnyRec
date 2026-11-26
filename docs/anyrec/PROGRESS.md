@@ -3,6 +3,12 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Rule files and rules editor (26 Nov 2026)
+- `ai/rulefiles.rs`: `.anyrec/rules`, `.cursor/rules` (`description`, `globs`, `alwaysApply`), `AGENTS.md` and `.cursorrules` in the workspace. Four kinds: every chat, matching files, loaded by the agent (`rule.load`), or called with `@name`. Off until the user reviews and enables each file; a changed file switches off; instruction-hijacking text is refused.
+- Settings > Rules & hooks: create, edit, delete (Recycle Bin) rule files; edit the app's own rules.
+- Verified: unit tests, `scripts/t_rulefiles.js` 12/12 in a packaged debug build. No live model has followed these rules; `@name` injection and the chat context were unit-tested or read in code only.
+- Not done: rule folders in subdirectories, `@file` references in rules, rule generation from a chat beyond `rule.propose`; rules are fixed when a chat starts (except rules arriving with files).
+
 ## MCP configuration, resources, prompts and logs (26 Nov 2026)
 - `ai/mcp_config.rs`: all servers as one editable `mcpServers` JSON document (Cursor shape) with import from a file. `env` and `headers` values go to the credential store and are never shown again; a stored value does not follow a changed program or address; a changed server loses its tool approvals; new or changed programs are confirmed in a Windows dialog.
 - Resources and prompts can be browsed and brought into a chat by the user; per-server log (in memory, stored values hidden).

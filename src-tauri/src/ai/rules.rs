@@ -78,6 +78,15 @@ pub fn add(db: &Db, actor: &str, mut r: Rule) -> Result<String, String> {
     audit(db, actor, if enabled { "add" } else { "propose" }, &r.id);
     Ok(r.id)
 }
+/// The user rewrites a rule; whether it is on does not change.
+pub fn update(db: &Db, id: &str, mut r: Rule) -> Result<(), String> {
+    if r.priority == 0 { r.priority = 50; }
+    validate(&r)?;
+    let n = db.with(|c| c.execute("UPDATE rule SET text=?2, scope=?3, applies=?4, enforcement=?5, spec=?6, priority=?7, author='user' WHERE id=?1", rusqlite::params![id, r.text.trim(), r.scope, r.applies, r.enforcement, r.spec.as_ref().map(|s| s.to_string()), r.priority]))?;
+    if n == 0 { return Err("unknown rule".into()); }
+    audit(db, "user", "edit", id);
+    Ok(())
+}
 pub fn set_enabled(db: &Db, id: &str, on: bool) -> Result<(), String> { let n = db.with(|c| c.execute("UPDATE rule SET enabled=?2 WHERE id=?1", rusqlite::params![id, on]))?; if n == 0 { return Err("unknown rule".into()); } audit(db, "user", if on { "enable" } else { "disable" }, id); Ok(()) }
 pub fn remove(db: &Db, id: &str) -> Result<(), String> { let n = db.with(|c| c.execute("DELETE FROM rule WHERE id=?1", [id]))?; if n == 0 { return Err("unknown rule".into()); } audit(db, "user", "remove", id); Ok(()) }
 
@@ -181,6 +190,15 @@ mod tests {
         for i in 0..60 { add(&db, "user", g(&format!("Rule number {i} with quite a few extra words to take space in the digest"), "session")).unwrap(); }
         let d = digest(&db);
         assert!(d.chars().count() / 4 <= DIGEST_TOKENS + 30 && d.contains("left out") && d.contains("competitors"), "capped, keeping the top layers");
+    }
+
+    #[test]
+    fn editing_checks_the_rule_and_keeps_its_switch() {
+        let db = Db::memory().unwrap();
+        let id = add(&db, "agent", g("Keep it short please", "user")).unwrap();
+        assert!(update(&db, &id, g("x", "user")).is_err() && update(&db, "nope", g("Keep it long", "user")).is_err());
+        update(&db, &id, g("Keep it long please", "brand")).unwrap();
+        let r = &list(&db)[0]; assert!(!r.enabled && r.text == "Keep it long please" && r.scope == "brand" && r.author == "user");
     }
 
     #[test]
