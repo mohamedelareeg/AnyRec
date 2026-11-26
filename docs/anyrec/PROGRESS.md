@@ -3,6 +3,11 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Editor improvements (26 Nov 2026)
+- `views/code.js`: light syntax colouring (JS/TS, Rust, Python, C-like, shell, TOML/YAML, JSON, CSS, HTML/XML, Markdown; none above 200,000 characters), tabs (up to 12), find and replace, go to line, comment toggle, indent and auto-indent with undo kept, status line, "Ask the agent" about selected lines.
+- Verified: `scripts/test_code.mjs` (now part of smoke, including a randomised check that colouring never alters text), `scripts/t_editor.js` 20/20 in a packaged debug build. The last small save fix after that run was covered by the web build only.
+- Still not an IDE: no code completion, error checking, language servers, regular-expression or project-wide search and replace, multiple cursors, folding, split views, terminal or git.
+
 ## AI Studio workspace (26 Nov 2026)
 - File tree with filter, a plain-text editor (line numbers, Ctrl+S, conflict detection, drafts kept while the app runs), `@` mentions of files and rules with suggestions, retry reply, edit last message, copy reply. Change review and command runs were added with the workspace tools.
 - Verified: unit tests, `scripts/t_studio_ide.js` 15/15 in a packaged debug build against a stand-in model server. **No real model.**

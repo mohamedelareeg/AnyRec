@@ -1,0 +1,65 @@
+// Live check of the workspace editor: colouring, tabs, shortcuts, find and replace, asking about a selection.
+// __FILES__ is {"dir": a throwaway folder holding notes.txt and src/a.ts ("let a = 1;\n")}. Does nothing if a workspace is
+// already open; closes it again. Nothing is sent to any model.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const inv = window.__TAURI__.core.invoke;
+const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
+const log = []; const ok = (n, v, x = "") => log.push((v ? "PASS " : "FAIL ") + n + (x ? " :: " + x : ""));
+const F = __FILES__;
+const until = async (f, n = 60) => { for (let i = 0; i < n; i++) { const v = await f(); if (v) return v; await sleep(250); } return null; };
+if ((await inv("workspace_view")).root) return ["SKIP a workspace is already open"];
+const type = (el, text) => { el.value = text; el.setSelectionRange(text.length, text.length); el.dispatchEvent(new Event("input")); };
+const key = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o }));
+const area = () => q("#ageText");
+const disk = async () => (await inv("workspace_read_file", { path: "src/a.ts" })).text;
+try {
+  await inv("workspace_open", { path: F.dir });
+  location.hash = "#/record"; await sleep(300); location.hash = "#/agent"; await until(() => q('[data-tab="files"]') && q("#agModel option"));
+  await sleep(1200);
+  q('[data-tab="files"]').click(); await until(() => q('[data-dir="src"]'));
+  q('[data-dir="src"]').click(); await until(() => q('[data-file="src/a.ts"]'));
+  q('[data-file="src/a.ts"]').click(); await until(() => q(".age-hl .tk-k"));
+  ok("code is coloured", q(".age-hl .tk-k")?.textContent === "let" && q(".age-hl .tk-n")?.textContent === "1");
+  const hl = q(".age-hl"), a = getComputedStyle(area()), b = getComputedStyle(hl);
+  ok("the colours sit exactly under the text", ["fontSize", "lineHeight", "fontFamily", "paddingTop", "paddingLeft", "tabSize"].every((p) => a[p] === b[p]) && Math.abs(area().getBoundingClientRect().left - hl.getBoundingClientRect().left) < 1 && Math.abs(area().getBoundingClientRect().top - hl.getBoundingClientRect().top) < 1);
+  q('[data-file="notes.txt"]').click(); await until(() => qa(".age-tab").length === 2 && area().value.startsWith("first"));
+  ok("each file gets a tab", qa(".age-tab").length === 2);
+  qa(".age-tab [data-go]")[0].click(); await until(() => area().value.startsWith("let"));
+  area().focus(); area().setSelectionRange(10, 10); key(area(), "Enter");
+  ok("Enter makes a new line", area().value === "let a = 1;\n\n", JSON.stringify(area().value));
+  area().setSelectionRange(0, 3); key(area(), "/", { ctrlKey: true });
+  ok("Ctrl+/ comments the line", area().value.startsWith("// let a = 1;"));
+  document.execCommand("undo");
+  ok("Ctrl+Z history works after it", area().value.startsWith("let a = 1;"), JSON.stringify(area().value));
+  area().setSelectionRange(0, 3); key(area(), "Tab");
+  ok("Tab indents the selection", area().value.startsWith("  let a"));
+  await sleep(300);
+  ok("colouring follows typing", q(".age-hl").textContent.startsWith("  let a"));
+  key(area(), "Tab", { shiftKey: true });
+  type(area(), "let a = 1;\nlet b = a + a;\n");
+  key(area(), "f", { ctrlKey: true }); type(q("#ageQ"), "a"); await sleep(200);
+  ok("find counts matches", !q(".age-find").hidden && /of 3|no matches|– of 3/.test(q("#ageCount").textContent), q("#ageCount").textContent);
+  key(q("#ageQ"), "Enter"); await sleep(150);
+  ok("Enter jumps to a match", area().value.slice(area().selectionStart, area().selectionEnd) === "a");
+  type(q("#ageR"), "total"); q("#ageAll").click(); await sleep(300);
+  ok("Replace all", area().value === "let total = 1;\nlet b = total + total;\n", JSON.stringify(area().value));
+  key(q("#ageQ"), "Escape"); key(area(), "g", { ctrlKey: true }); q("#ageLine").value = "2"; q("#ageGo").click(); await sleep(200);
+  ok("go to line", /Line 2, column 1/.test(q("#agePos").textContent), q("#agePos").textContent);
+  ok("the unsaved tab is marked", !!q(".age-tab.on i"));
+  key(area(), "s", { ctrlKey: true }); await until(async () => (await disk()).startsWith("let total"));
+  ok("saved to disk", (await disk()) === "let total = 1;\nlet b = total + total;\n");
+  await sleep(300);
+  area().setSelectionRange(0, 9); q("#ageAsk").click(); await sleep(400);
+  const msg = q("#agInput").value;
+  ok("Ask the agent drafts the selected lines, unsent", msg.includes("@src/a.ts lines 1-1:") && msg.includes("let total") && !q("#agScroll").hidden, msg);
+  type(q("#agInput"), "");
+  q('[data-file="src/a.ts"]').click(); await until(() => !q("#agEditor").hidden); await sleep(300);
+  ok("tabs are still there after going back", qa(".age-tab").length === 2);
+  ok("no horizontal overflow", document.documentElement.scrollWidth <= innerWidth);
+  key(area(), "w", { ctrlKey: true }); await until(() => qa(".age-tab").length === 1 && area().value.startsWith("first"));
+  ok("Ctrl+W closes the tab and shows the next", qa(".age-tab").length === 1);
+  q(".age-tab [data-shut]").click(); await sleep(300);
+  ok("closing the last tab returns to the chat", q("#agEditor").hidden && !q("#agScroll").hidden);
+} finally { await inv("workspace_open", { path: "" }); }
+ok("the folder is closed again", !(await inv("workspace_view")).root);
+return log;

@@ -15,12 +15,13 @@ const steps = [
   ["Gap scan", "node", ["scripts/gapscan.mjs"]],
   ["A30 coverage", "node", ["scripts/coverage.mjs"]],
   ["Studio engine logic", "node", ["scripts/t_engine.mjs"]],
+  ["Editor logic", "node", ["scripts/test_code.mjs"]],
   ["Rust unit tests", "cargo", ["test", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],
   ["Web build (vite)", "npm", ["run", "build"]],
   ["Rust type-check", "cargo", ["check", "--lib", "--manifest-path", "src-tauri/Cargo.toml"]],
 ];
-const only = process.argv[2]; // e.g. `node scripts/smoke.mjs fast` runs just the first two steps
-const run = only === "fast" ? steps.slice(0, 4) : steps;
+const only = process.argv[2]; // e.g. `node scripts/smoke.mjs fast` runs just the tests
+const run = only === "fast" ? steps.slice(0, 5) : steps;
 let failed = 0;
 for (const [name, cmd, args] of run) {
   const t0 = Date.now();
