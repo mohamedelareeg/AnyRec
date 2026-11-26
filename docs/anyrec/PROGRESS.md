@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 9: plugin packs and hub (26 Nov 2026)
+- `ai/packs.rs`: a pack is one JSON file (skills, rules, agents, automations; no code). Fully checked before install, installed switched off, enabled together (automations stay off), removed completely. The reviewed content is the content installed.
+- Four example packs in `src-tauri/packs/`.
+- Hub: overview cards on Settings > Capabilities with attention counts, 30-day tool usage, and "Create with AI" which only drafts a chat message.
+- Verified: unit tests (all examples install and uninstall cleanly), `scripts/t_packs.js` 11/11 in a packaged debug build.
+- Not done: signatures, a store, per-project switches, hooks / MCP / notification templates in packs, upgrade of an installed pack, version history, per-capability test buttons. Removing a pack also discards edits to what it added.
+
 ## Agent platform slice 8: notifications (26 Nov 2026)
 - `ai/notify.rs`: events from tasks, approvals, posts, automation pauses and spend caps become notifications; templates in English and Arabic; collapse, dedupe, quiet hours, escalation, retries.
 - Channels: in-app centre (bell), a signed webhook that carries no titles or file names, Windows alerts.

@@ -63,6 +63,8 @@ const MIGRATIONS: &[&str] = &[
     super::automation::MIGRATION,
     // v9: notifications
     super::notify::MIGRATION,
+    // v10: plugin packs
+    super::packs::MIGRATION,
 ];
 
 impl Db {

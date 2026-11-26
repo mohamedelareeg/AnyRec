@@ -216,5 +216,7 @@ export async function renderAgent(el) {
   unlisten = await api.on("agent-event", onEvent);
   if (!alive) return unlisten();
   await open(chat);
+  const draft = sessionStorage.getItem("agentDraft"); // "Create with AI" from the hub
+  if (draft) { sessionStorage.removeItem("agentDraft"); if (chat) await open(null); input.value = draft; grow(); }
   input.focus();
 }

@@ -1,0 +1,64 @@
+{
+ "name": "youtube-growth",
+ "version": "1.0.0",
+ "publisher": "AnyRec",
+ "description": "Titles, hooks and a weekly review for a YouTube channel.",
+ "skills": [
+  {
+   "name": "youtube-hook-review",
+   "description": "Review the first fifteen seconds of a video script. Use before recording or publishing.",
+   "instructions": "# Hook review\n- Quote the first two sentences.\n- Say what a viewer is promised and when it is delivered.\n- Offer two tighter openings.\n- Do not predict views or retention."
+  }
+ ],
+ "rules": [
+  {
+   "text": "Keep YouTube titles at 70 characters or fewer",
+   "scope": "brand",
+   "applies": "publish:youtube",
+   "enforcement": "block",
+   "spec": {
+    "type": "max_length",
+    "field": "title",
+    "limit": 70
+   }
+  }
+ ],
+ "agents": [
+  {
+   "name": "youtube-editor",
+   "description": "Prepares titles, descriptions and chapters.",
+   "instructions": "Prepare YouTube text. Use only chapter times the user gives. Nothing can be uploaded from AnyRec.",
+   "model": "claude-sonnet-5-5",
+   "effort": "medium",
+   "tools": [
+    "skill.load",
+    "rule.list",
+    "social.list"
+   ],
+   "max_steps": 8,
+   "max_usd": 0.5
+  }
+ ],
+ "automations": [
+  {
+   "name": "Weekly channel review",
+   "trigger": {
+    "kind": "weekly",
+    "days": [
+     0
+    ],
+    "at": "17:00"
+   },
+   "conditions": [],
+   "steps": [
+    {
+     "kind": "todo",
+     "title": "Paste this week's channel numbers and ask the agent to review them",
+     "tool": "",
+     "args": null
+    }
+   ],
+   "max_per_day": 5
+  }
+ ]
+}

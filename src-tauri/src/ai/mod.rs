@@ -14,6 +14,7 @@ pub mod hosted;
 pub mod mcp;
 pub mod mcp_host;
 pub mod notify;
+pub mod packs;
 pub mod db;
 pub mod ledger;
 pub mod perm;

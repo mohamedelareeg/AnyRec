@@ -1,6 +1,6 @@
 # Agent platform (v4 prompt): gap analysis and slice plan - 26 Nov 2026
 
-Status: **slice 1 built** (capability registry, index, A30 checklist in `COVERAGE.md`). The table below was written before it; `COVERAGE.md` is current. Slices 2 to 8 (tasks, rules and hooks, skills, MCP, agents, automations, notifications) are built. Next: slice 9, plugins and the capabilities hub.
+Status: **slice 1 built** (capability registry, index, A30 checklist in `COVERAGE.md`). The table below was written before it; `COVERAGE.md` is current. Slices 2 to 9 are built (through plugin packs and the hub). Next: slice 10, the autonomous layer, starting with the world model and its governance (A14, A23).
 
 ## Dependency check
 The prompt assumes the *Intelligence System Prompt* was run first (LLM gateway, several providers with your own keys, token metering, Brief Builder). The code has one LLM provider (Anthropic) and a cost ledger: **no gateway, model registry or Brief Builder.** The standards the prompt names have not been checked against their specifications.

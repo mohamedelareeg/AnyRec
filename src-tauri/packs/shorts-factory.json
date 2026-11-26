@@ -1,0 +1,76 @@
+{
+ "name": "shorts-factory",
+ "version": "1.0.0",
+ "publisher": "AnyRec",
+ "description": "Find dead air and plan vertical clips from new recordings.",
+ "skills": [
+  {
+   "name": "short-clip-checklist",
+   "description": "Checklist for one vertical clip. Use when preparing TikTok, Reels or Shorts.",
+   "instructions": "# Clip checklist\n1. Hook in two seconds.\n2. One idea.\n3. Under 45 seconds.\n4. Captions above the bottom fifth.\n5. Subject positioned by hand; there is no automatic reframing."
+  }
+ ],
+ "rules": [
+  {
+   "text": "TikTok captions stay under 150 characters",
+   "scope": "brand",
+   "applies": "publish:tiktok",
+   "enforcement": "check",
+   "spec": {
+    "type": "max_length",
+    "field": "caption",
+    "limit": 150
+   }
+  }
+ ],
+ "agents": [
+  {
+   "name": "shorts-planner",
+   "description": "Plans short clips from measured footage.",
+   "instructions": "Plan vertical clips. Use footage.analyze for dead stretches and ask the user for the key moments.",
+   "model": "claude-sonnet-5-5",
+   "effort": "medium",
+   "tools": [
+    "media.list",
+    "footage.analyze",
+    "skill.load",
+    "rule.list"
+   ],
+   "max_steps": 8,
+   "max_usd": 0.5
+  }
+ ],
+ "automations": [
+  {
+   "name": "Plan clips for new recordings",
+   "trigger": {
+    "kind": "event",
+    "event": "recording.added"
+   },
+   "conditions": [
+    {
+     "field": "name",
+     "op": "contains",
+     "value": ".mp4"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "tool",
+     "title": "Analyse {{event.name}}",
+     "tool": "footage.analyze",
+     "args": {
+      "path": "{{event.path}}"
+     }
+    },
+    {
+     "kind": "todo",
+     "title": "Pick up to three moments from {{event.name}}",
+     "tool": "",
+     "args": null
+    }
+   ],
+   "max_per_day": 5
+  }
+ ]
+}

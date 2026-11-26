@@ -77,6 +77,69 @@ pub fn register_builtins(core: &Core) -> Result<(), String> {
 }
 pub fn skills_dir() -> std::path::PathBuf { let d = crate::util::data_dir().join("skills"); let _ = std::fs::create_dir_all(&d); d }
 
+// ---- plugin packs ----
+fn with_tools<T>(core: &Core, f: impl FnOnce(&ai::packs::Tools) -> T) -> T {
+    let check = |name: &str, args: &Value| { let t = core.tools.get(name).ok_or(format!("there is no tool '{name}'"))?; ai::tools::validate(&t.input_schema, args, "args") };
+    let effect = |name: &str| core.tools.get(name).map(|t| format!("{:?}", t.side_effect).to_lowercase());
+    f(&ai::packs::Tools { check: &check, names: tool_names(core), side_effect: &effect })
+}
+/// The text of a pack: one of the examples by name, or a .json file the user picked.
+fn pack_text(example: Option<String>, path: Option<String>) -> Result<String, String> {
+    if let Some(n) = example { return ai::packs::EXAMPLES.iter().find(|e| e.0 == n).map(|e| e.1.to_string()).ok_or("unknown example".into()); }
+    let p = path.ok_or("choose a pack")?;
+    if !p.to_lowercase().ends_with(".json") { return Err("choose a .json pack".into()); }
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 200_000 { return Err("the pack is too large".into()); }
+    std::fs::read_to_string(&p).map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub fn pack_list() -> Value { let c = ai::core(); let installed = ai::packs::list(&c.db); json!({"installed": installed, "examples": ai::packs::EXAMPLES.iter().filter_map(|(n, t)| serde_json::from_str::<Value>(t).ok().map(|v| json!({"name": n, "description": v["description"]}))).filter(|e| !installed.iter().any(|i| i["name"] == e["name"])).collect::<Vec<_>>()}) }
+#[tauri::command]
+pub fn pack_preview(example: Option<String>, path: Option<String>) -> Result<Value, String> {
+    let c = ai::core(); let text = pack_text(example, path)?;
+    with_tools(c, |t| ai::packs::check(&c.db, &skills_dir(), &text, t).map(|p| { let mut s = ai::packs::summary(&p, t); s["hash"] = json!(ai::assets::hash_value(&json!(text))); s }))
+}
+/// `hash` is what the preview returned: the file the user accepted is the file that is installed.
+#[tauri::command]
+pub fn pack_install(example: Option<String>, path: Option<String>, hash: String) -> Result<Value, String> {
+    let c = ai::core(); let text = pack_text(example, path)?;
+    if ai::assets::hash_value(&json!(text)) != hash { return Err("the pack changed since you looked at it; review it again".into()); }
+    with_tools(c, |t| ai::packs::install(&c.db, &skills_dir(), &text, t))
+}
+#[tauri::command]
+pub fn pack_enable(name: String, on: bool) -> Result<Vec<String>, String> { ai::packs::set_enabled(&ai::core().db, &name, on) }
+#[tauri::command]
+pub fn pack_remove(name: String) -> Result<(), String> { let c = ai::core(); ai::packs::uninstall(&c.db, &skills_dir(), &name)?; registry::sync_builtins(&c.db, &builtins(c)) }
+
+/// The overview at the top of the hub: how much of each kind there is and what needs a look.
+#[tauri::command]
+pub async fn hub_summary() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let c = ai::core(); let db = &c.db;
+        let caps = registry::list(db, &snapshot());
+        let of = |kind: &str| { let l: Vec<_> = caps.iter().filter(|e| e.manifest.kind == kind).collect(); (l.iter().filter(|e| e.status == "enabled").count(), l.len(), l.iter().filter(|e| e.status == "quarantined").count()) };
+        let card = |id: &str, title: &str, on: usize, total: usize, attention: usize, note: &str, ask: &str| json!({"id": id, "title": title, "on": on, "total": total, "attention": attention, "note": note, "ask": ask});
+        let mcp = ai::mcp_host::list(db); let rules = ai::rules::list(db); let agents = ai::agents::list(db); let autos = ai::automation::list(db); let packs = ai::packs::list(db); let skills = of("skill");
+        let hooks = ai::hooks::HOOKS.len();
+        let off_hooks = ai::hooks::HOOKS.iter().filter(|h| !h.safety && registry::blocked(db, &format!("hook.{}", h.id)).is_some()).count();
+        let failed = ai::notify::deliveries(db).iter().filter(|d| d["state"] == "failed").count();
+        json!([
+            card("mcp", "MCP servers", mcp.iter().filter(|s| s.enabled).count(), mcp.len(), mcp.iter().filter(|s| s.error.is_some() || s.tools.iter().any(|t| t.note.is_some())).count(), "servers with an error or a changed tool", ""),
+            card("skills", "Skills", skills.0, skills.1, skills.2, "waiting for your review", "Help me save a workflow as a skill."),
+            card("rules", "Rules", rules.iter().filter(|r| r.enabled).count(), rules.len(), ai::rules::lint(db).len(), "conflicts or vague rules", "From now on, "),
+            card("rules", "Hooks", hooks - off_hooks, hooks, off_hooks, "optional hooks switched off", ""),
+            card("agents", "Agents", agents.iter().filter(|a| a.enabled).count(), agents.len(), agents.iter().filter(|a| !a.enabled && !a.builtin).count(), "drafts not switched on", "Make me an agent that "),
+            card("autos", "Automations", autos.iter().filter(|a| a.enabled).count(), autos.len(), autos.iter().filter(|a| a.note.is_some()).count(), "paused, skipped or missed", "Every week, "),
+            card("notify", "Notifications", usize::try_from(ai::notify::unread(db)).unwrap_or(0), ai::notify::list(db).len(), failed, "failed deliveries", ""),
+            card("packs", "Plugin packs", packs.iter().filter(|p| p["enabled"] == true).count(), packs.len(), 0, "", ""),
+        ])
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Use of each tool in the last 30 days, from the audit log.
+fn usage(db: &ai::db::Db) -> std::collections::HashMap<String, Value> {
+    db.with(|c| { let mut s = c.prepare("SELECT tool, SUM(decision IN ('allow','allow_approved')), SUM(decision='error'), MAX(ts) FROM audit WHERE ts>?1 AND actor NOT IN ('hook') GROUP BY tool")?; let r = s.query_map([ai::db::now() - 30 * 86400], |r| Ok((format!("tool.{}", r.get::<_, String>(0)?), json!({"runs": r.get::<_, i64>(1)?, "errors": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)?}))))?; r.collect() }).unwrap_or_default()
+}
+
 /// Agent tools: listing is read-only; proposing writes a profile that stays off until the user enables it.
 pub fn register_agent_tools(core: &Core) {
     core.tools.register(Tool::new("agent.list", "Agent profiles with their tools and limits.", SideEffect::Read, json!({"type": "object"}), |core, _| Ok(json!(ai::agents::list(&core.db)))));
@@ -181,7 +244,7 @@ pub async fn cap_list(query: Option<String>) -> Result<Value, String> {
         let all = registry::list(&ai::core().db, &snapshot());
         let tokens = registry::index(&all).chars().count() / 4;
         let shown = match query.as_deref().map(str::trim).filter(|q| !q.is_empty()) { Some(q) => registry::search(&all, q, 50).into_iter().map(|x| x.1).collect(), None => all };
-        json!({"items": shown, "indexTokens": tokens})
+        json!({"items": shown, "indexTokens": tokens, "usage": usage(&ai::core().db)})
     }).await.map_err(|e| e.to_string())
 }
 #[tauri::command]

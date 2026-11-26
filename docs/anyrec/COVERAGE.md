@@ -102,8 +102,8 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | agent manifests | IMPLEMENTED+VERIFIED | profiles with tools and limits; no output schema or memory scope; no live model |
 | subagents, handoffs, loop guards, agent builder | IMPLEMENTED-UNVERIFIED | parallel helpers, repeat guard, drafts by the agent; tested with a mock model only; no question escalation or re-planning |
 | A2A | PLANNED |  |
-| plugins (bundles) | PLANNED | legacy script plugins only |
-| Capabilities hub | PLANNED | Settings list only |
+| plugins (bundles) | IMPLEMENTED+VERIFIED | skills, rules, agents, automations; 4 examples; no signatures, per-project switch, hooks or MCP configs inside packs |
+| Capabilities hub | IMPLEMENTED+VERIFIED | overview cards, search, usage counts, Create with AI draft; sections live in Settings; no version history or test buttons |
 
 ## Automation and tasks
 | Item | Status | Note |

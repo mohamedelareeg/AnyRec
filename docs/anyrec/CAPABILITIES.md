@@ -95,5 +95,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Automations: schedules and events with dry run, limits and auto-pause | IMPLEMENTED+VERIFIED (internal triggers only) | `ai::automation::tests`, `ai_automation::tests`, `scripts/t_autos.js` |
 | Notifications: in-app centre and signed webhook | IMPLEMENTED+VERIFIED (local receiver) | `ai::notify::tests`, `scripts/t_notify.js` |
 | Windows alerts | IMPLEMENTED-UNVERIFIED | never shown in a test |
+| Plugin packs and capabilities hub | IMPLEMENTED+VERIFIED (unsigned; core only) | `ai::packs::tests`, `scripts/t_packs.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

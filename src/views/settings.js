@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["packs", "Plugin packs", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -154,7 +154,9 @@ export async function renderSettings(el) {
     agents: () => `<h2>Agents</h2><p class="sd">An agent is a role with instructions, a model, the tools it may use and hard limits. Pick one when you start a chat, or let the producer call them as helpers. Suggested agents stay off until you switch them on.</p><div id="agentsbox"><div class="mut">Loading…</div></div>`,
     autos: () => `<h2>Automations</h2><p class="sd">Run steps on a schedule or when something happens. Each run becomes a task, and your permission mode still applies. Every automation starts off: check its dry run, then switch it on. It only runs while AnyRec is open, and missed times are skipped.</p><div id="autobox"><div class="mut">Loading…</div></div>`,
     notify: () => `<h2>Notifications</h2><p class="sd">Approvals, failures and finished work appear under the bell. Windows alerts and a webhook are off until you choose them. A webhook message says what happened, never the title or file name.</p><div id="notifybox"><div class="mut">Loading…</div></div>`,
+    packs: () => `<h2>Plugin packs</h2><p class="sd">A pack adds skills, rules, agents and automations together, and contains no code. You see what it adds before installing. Everything arrives switched off, and removing a pack removes all of it.</p><div id="packsbox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
+      <div id="hub" class="hub"></div>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
     about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
@@ -200,6 +202,7 @@ export async function renderSettings(el) {
     if (sec === "agents" && !q) renderAgents();
     if (sec === "autos" && !q) renderAutos();
     if (sec === "notify" && !q) renderNotify();
+    if (sec === "packs" && !q) renderPacks();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -401,6 +404,29 @@ export async function renderSettings(el) {
     $("#nsave", box).onclick = async () => { try { await api.notifySave(read(), $("#nsec", box).value); toast("Saved", "ok"); renderNotify(); } catch (e) { toast(String(e), "err"); } };
     $("#ntest", box).onclick = async () => { try { await api.notifyTest(); toast("Sent. See the bell.", "ok"); setTimeout(renderNotify, 8000); } catch (e) { toast(String(e), "err"); } };
   }
+  async function renderPacks() {
+    const d = await api.packList(); const box = $("#packsbox", el); if (!box) return;
+    box.innerHTML = `<div class="row gap wrap"><button class="btn sm" id="pkimp">Install from a file</button></div><div id="pkreview"></div>
+      <div class="sg">Installed</div>${d.installed.length ? d.installed.map((p) => `<div class="capr ${p.enabled ? "ready" : "disabled"}" data-pack="${esc(p.name)}"><div class="grow"><b dir="ltr">${esc(p.name)}</b> <span class="capst">${p.enabled ? "on" : "off"}</span><div dir="auto">${esc(p.description)}</div><small class="mut">${esc(p.publisher)} · ${esc(p.version)} · ${p.skills} skills, ${p.rules} rules, ${p.agents} agents, ${p.automations} automations · ${esc(p.hash)}</small></div><button class="btn sm" data-prm>Remove</button><button class="btn sm ${p.enabled ? "" : "pri"}" data-on="${p.enabled ? "" : "1"}">${p.enabled ? "Disable" : "Enable"}</button></div>`).join("") : '<div class="mut">No packs installed.</div>'}
+      <div class="sg">Examples</div>${d.examples.map((e) => `<div class="capr"><div class="grow"><b dir="ltr">${esc(e.name)}</b><div dir="auto">${esc(e.description)}</div></div><button class="btn sm pri" data-ex="${esc(e.name)}">Review</button></div>`).join("") || '<div class="mut">All examples are installed.</div>'}`;
+    const run = async (f) => { try { await f(); } catch (e) { toast(String(e), "err"); } renderPacks(); };
+    const review = async (example, path) => {
+      try {
+        const s = await api.packPreview(example, path), out = $("#pkreview", box);
+        const list = (title, a) => a.length ? `<small><b>${title}:</b> ${a.map(esc).join(" · ")}</small>` : "";
+        out.innerHTML = `<div class="capr pkr"><div class="grow"><b dir="ltr">${esc(s.name)} ${esc(s.version)}</b> <small class="mut">${esc(s.publisher)}</small><div dir="auto">${esc(s.description)}</div>${list("Skills", s.skills)}${list("Rules", s.rules)}${list("Agents", s.agents)}${list("Automations", s.automations)}${list("Tools it may use", s.tools)}${list("Kinds of action", s.canDo)}<small class="mut">The publisher name is not verified: packs are not signed.</small></div><button class="btn sm" data-cancel>Cancel</button><button class="btn sm pri" data-install>Install, switched off</button></div>`;
+        out.querySelector("[data-cancel]").onclick = () => (out.innerHTML = "");
+        out.querySelector("[data-install]").onclick = () => run(() => api.packInstall(example, path, s.hash));
+      } catch (e) { toast(String(e), "err"); }
+    };
+    $("#pkimp", box).onclick = async () => { const f = await api.pickFile([{ name: "Plugin pack", extensions: ["json"] }]); if (f) review(null, typeof f === "string" ? f : f.path); };
+    $$("[data-ex]", box).forEach((b) => (b.onclick = () => review(b.dataset.ex, null)));
+    $$("[data-pack]", box).forEach((r) => {
+      const name = r.dataset.pack;
+      r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(async () => { const p = await api.packEnable(name, on); if (p.length) toast(p.join("; "), "err"); else if (on) toast("On. Its automations stay off until you enable them.", "ok"); }); };
+      r.querySelector("[data-prm]").onclick = async () => { if (await confirmDialog("Remove pack?", `Everything ${name} added is removed, including changes you made to it.`, "Remove")) run(() => api.packRemove(name)); };
+    });
+  }
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const describe = (t) => t.kind === "daily" ? `Every day at ${t.at}` : t.kind === "weekly" ? `Every ${t.days.map((d) => DAYS[d]).join(", ")} at ${t.at}` : t.kind === "every" ? `Every ${t.minutes} minutes` : t.kind === "event" ? `When: ${t.event}` : "Manual";
   async function renderAutos() {
@@ -443,7 +469,13 @@ export async function renderSettings(el) {
     const input = $("#capq", el); if (!input) return;
     input.oninput = () => { capQuery = input.value; clearTimeout(capTimer); capTimer = setTimeout(renderCaps, 250); };
     $("#capimp", el).onclick = async () => { try { const f = await api.pickFile([{ name: "Capability manifest", extensions: ["json"] }]); if (!f) return; const r = await api.capImport(typeof f === "string" ? f : f.path); toast(r.note || "Already installed", "ok"); renderCaps(); } catch (e) { toast(String(e), "err"); } };
-    renderCaps();
+    renderCaps(); renderHub();
+  }
+  async function renderHub() {
+    const cards = await api.hubSummary(); const box = $("#hub", el); if (!box) return;
+    box.innerHTML = cards.map((c, i) => `<div class="hubc ${c.attention ? "look" : ""}"><button class="hubo" data-hub="${esc(c.id)}"><b>${esc(c.title)}</b><span>${c.id === "notify" ? `${c.on} unread` : `${c.on} of ${c.total} on`}</span>${c.attention ? `<small>${c.attention} ${esc(c.note)}</small>` : ""}</button>${c.ask ? `<button class="btn sm" data-ask="${i}">Create with AI</button>` : ""}</div>`).join("");
+    $$("[data-hub]", box).forEach((b) => (b.onclick = () => $(`[data-sec="${b.dataset.hub}"]`, el)?.click()));
+    $$("[data-ask]", box).forEach((b) => (b.onclick = () => { sessionStorage.setItem("agentDraft", cards[+b.dataset.ask].ask); location.hash = "#/agent"; }));
   }
   async function renderCaps() {
     const asked = capQuery, d = await api.capList(asked); const box = $("#caps", el); if (!box || asked !== capQuery) return;
@@ -451,7 +483,7 @@ export async function renderSettings(el) {
     const row = (c) => { const m = c.manifest, state = c.status !== "enabled" ? c.status : c.available ? "ready" : "unavailable";
       return `<div class="capr ${state}" data-cap="${esc(m.id)}"><div class="grow"><b dir="ltr">${esc(m.id)}</b> <span class="capst">${esc(state)}</span><div dir="auto">${esc(m.description)}</div>
         ${c.note ? `<small>${esc(c.note)}</small>` : ""}${c.status === "enabled" ? c.missing.map((x) => `<small>Needs ${esc(x.need)}: ${esc(x.fix)}</small>`).join("") : ""}
-        <small class="mut">${esc(m.version)} · ${esc(m.trust)} · ${esc((m.side_effects || []).join(", ") || "no side effects")}</small></div>
+        <small class="mut">${esc(m.version)} · ${esc(m.trust)} · ${esc((m.side_effects || []).join(", ") || "no side effects")}${d.usage[m.id] ? ` · used ${d.usage[m.id].runs}× in 30 days${d.usage[m.id].errors ? `, ${d.usage[m.id].errors} failed` : ""}` : ""}</small></div>
         <button class="btn sm" data-exp>Export</button>${c.source === "imported" ? '<button class="btn sm" data-del>Remove</button>' : ""}${(m.kind === "provider" && c.source === "builtin") || m.permissions?.locked ? "" : `<button class="btn sm ${c.status === "enabled" ? "" : "pri"}" data-on="${c.status === "enabled" ? "" : "1"}">${c.status === "enabled" ? "Disable" : "Enable"}</button>`}</div>`; };
     box.innerHTML = d.items.length ? d.items.map(row).join("") : '<div class="mut">No capability matches.</div>';
     $$("[data-cap]", box).forEach((r) => {

@@ -1,0 +1,37 @@
+{
+ "name": "brand-guard",
+ "version": "1.0.0",
+ "publisher": "AnyRec",
+ "description": "Block publishing that misses your disclosure line or uses risky claims.",
+ "skills": [],
+ "rules": [
+  {
+   "text": "Captions disclose AI-generated content",
+   "scope": "brand",
+   "applies": "publish",
+   "enforcement": "block",
+   "spec": {
+    "type": "required_text",
+    "field": "caption",
+    "text": "#AI"
+   }
+  },
+  {
+   "text": "No guaranteed-result claims in captions",
+   "scope": "brand",
+   "applies": "publish",
+   "enforcement": "block",
+   "spec": {
+    "type": "banned_words",
+    "field": "caption",
+    "words": [
+     "guaranteed",
+     "100% results",
+     "مضمون"
+    ]
+   }
+  }
+ ],
+ "agents": [],
+ "automations": []
+}
