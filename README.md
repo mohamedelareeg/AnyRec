@@ -31,6 +31,14 @@ The interface is available in **English** and **Arabic** (right-to-left).
 
 ## Tour
 
+![The main areas of AnyRec](docs/media/01-tour.gif)
+
+**[See every feature in motion](docs/gallery.md)** · [Tour video](docs/media/anyrec-tour.mp4) · [Test report](docs/development/testing.md)
+
+| Studio | Workspace editor |
+|---|---|
+| ![Studio](docs/media/06-studio.gif) | ![Editor](docs/media/07-workspace-editor.gif) |
+
 ### The recorder dock
 A floating toolbar that stays outside the app. Open it with <kbd>Alt</kbd>+<kbd>R</kbd>.
 

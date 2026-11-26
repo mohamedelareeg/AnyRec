@@ -31,6 +31,9 @@ node scripts/cdp.mjs AnyRec scripts/e2e/t_walk.js
 
 Read the first lines of a script: some need a mock server or a throwaway folder.
 
+## All in-app checks and the clips
+`python scripts/e2e/run_all.py` runs every check on a throwaway copy, and `python scripts/media/make_gifs.py` remakes the clips. Both need a debug build (`npx tauri build --debug --no-bundle`). The capture check records the screen into its temporary folder and deletes the files.
+
 ## Isolated demo data
 Debug builds honour `ANYREC_DATA_DIR` and `ANYREC_MEDIA_DIR`, so tests and screenshots never touch your own settings or recordings. Release builds ignore them. API keys in the Windows Credential Manager are not isolated.
 

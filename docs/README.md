@@ -10,7 +10,11 @@
 7. [Tasks, automations, films and publishing](guide/07-automation.md)
 8. [Settings, shortcuts and troubleshooting](guide/08-settings-and-troubleshooting.md)
 
+## See it
+- [Gallery of clips](gallery.md) and the [tour video](media/anyrec-tour.mp4)
+
 ## For developers
+- [Test report](development/testing.md)
 - [Architecture](development/architecture.md)
 - [Building and testing](development/building.md)
 - [Releasing](development/releasing.md)

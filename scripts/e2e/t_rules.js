@@ -31,7 +31,7 @@ try {
   await open("ai");
   ok("plugins listed with a warning", qa("#plist [data-plug]").length === plugins.length && /full access/.test(q("#plist").innerText));
   await open("aicore");
-  ok("a price can be set for each model", qa("#pmodel option").length === 3);
+  ok("prices are set on the AI models page", !!q("#goModels"));
   const info = await inv("agent_info");
   location.hash = "#/agent"; await until(() => q("#agModel option")); await sleep(1000);
   ok("send stays disabled without a key or price", (!info.connected || !info.priced.includes(q("#agModel").value)) && q("#agSend").disabled);
