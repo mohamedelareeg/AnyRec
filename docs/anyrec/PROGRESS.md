@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 4: Agent Skills (26 Nov 2026)
+- `ai/skills.rs` follows agentskills.io/specification (read 26 Nov): `SKILL.md` frontmatter and naming rules, name and description in the index, body on `skill.load`, reference files on `skill.read`.
+- 13 built-in skills in `src-tauri/skills/`. User skills live in `%LOCALAPPDATA%\AnyRec\skills`: quarantined on import, change or agent proposal; phrase scan blocks enabling; scripts are never copied or run.
+- Settings > Skills: read, enable, import, export, remove. The agent is given the enabled index when a chat starts.
+- Verified: unit tests including a selection check on 10 typical requests (keyword retrieval only), `scripts/t_skills.js` in a packaged debug build. **Whether a live model picks and follows skills well is untested.**
+- Not done: script sandbox, zip/git/registry import, workspace and project scopes, per-skill success tracking, drafting a skill automatically from a finished run. Frontmatter parsing covers the common YAML forms, not all of YAML.
+
 ## Agent platform slice 3: rules and hooks (26 Nov 2026)
 - `ai/rules.rs`: layered rules (workspace > brand > project > user > session), guidance digest (capped about 600 tokens, fixed per chat), check/block publishing rules (length, required text, banned words, quiet hours in the engine), linter, AGENTS.md import/export. Agent proposals and imports start switched off.
 - `ai/hooks.rs`: cost guard, message and result credential redaction (safety, locked), instruction screen and publishing rules (switchable). Blocks are audited.

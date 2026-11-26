@@ -23,6 +23,9 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("task.create", &["plan work", "new task", "break down", "مهمة جديدة", "خطة"], &[]),
     ("task.claim", &["next task", "take task", "المهمة التالية"], &[]),
     ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
+    ("skill.load", &["instructions", "how to", "playbook", "مهارة"], &[]),
+    ("skill.read", &["reference file", "skill files"], &[]),
+    ("skill.propose", &["save as skill", "remember how", "recipe", "احفظ كمهارة"], &[]),
     ("rule.list", &["rules", "policy", "guidelines", "القواعد"], &[]),
     ("rule.propose", &["from now on", "always", "never", "new rule", "قاعدة", "دائما"], &[]),
     ("capability.search", &["find capability", "which tool", "بحث"], &[]),
@@ -52,6 +55,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
         if h.safety { m.permissions = json!({"locked": true}); }
         out.push(m);
     }
+    out.extend(ai::skills::builtin_manifests());
     out.push(builtin("mcp.anyrec".into(), "mcp_server", "Offers AnyRec tools to outside agents over standard input and output.".into(), &["mcp", "external agent", "integration"], &[], &[], "read"));
     for (id, what, need, words) in [("anthropic", "Claude language model for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
         out.push(builtin(format!("provider.{id}"), "provider", what.into(), &words.split(' ').collect::<Vec<_>>(), &[need], &[], "read"));
@@ -59,7 +63,50 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out
 }
 
-pub fn register_builtins(core: &Core) -> Result<(), String> { registry::sync_builtins(&core.db, &builtins(core)) }
+pub fn register_builtins(core: &Core) -> Result<(), String> {
+    registry::sync_builtins(&core.db, &builtins(core))?;
+    ai::skills::sync_folder(&core.db, &skills_dir());
+    Ok(())
+}
+pub fn skills_dir() -> std::path::PathBuf { let d = crate::util::data_dir().join("skills"); let _ = std::fs::create_dir_all(&d); d }
+
+/// Skill tools: loading is read-only; proposing writes a quarantined skill the user must enable.
+pub fn register_skill_tools(core: &Core) {
+    core.tools.register(Tool::new("skill.load", "Load the instructions of an enabled skill by name before doing work it covers.", SideEffect::Read, json!({"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}),
+        |core, a| ai::skills::load(&core.db, &skills_dir(), a["name"].as_str().unwrap_or(""))));
+    core.tools.register(Tool::new("skill.read", "Read one reference file of a loaded skill.", SideEffect::Read, json!({"type": "object", "required": ["name", "path"], "properties": {"name": {"type": "string"}, "path": {"type": "string"}}}),
+        |core, a| ai::skills::read_file(&core.db, &skills_dir(), a["name"].as_str().unwrap_or(""), a["path"].as_str().unwrap_or("")).map(|t| json!({"text": t}))));
+    core.tools.register(Tool::new("skill.propose", "After a workflow succeeded and the user agreed, save it as a skill. It stays off until the user enables it.", SideEffect::Write,
+        json!({"type": "object", "required": ["name", "description", "instructions"], "properties": {"name": {"type": "string"}, "description": {"type": "string"}, "instructions": {"type": "string"}}}),
+        |core, a| ai::skills::propose(&core.db, &skills_dir(), a["name"].as_str().unwrap_or(""), a["description"].as_str().unwrap_or(""), a["instructions"].as_str().unwrap_or("")).map(|id| json!({"id": id, "enabled": false}))));
+}
+
+#[tauri::command]
+pub fn skill_list() -> Value {
+    let c = ai::core();
+    ai::skills::sync_folder(&c.db, &skills_dir());
+    let all = registry::list(&c.db, &snapshot());
+    json!({"skills": all.iter().filter(|e| e.manifest.kind == "skill").collect::<Vec<_>>(), "indexTokens": ai::skills::index(&c.db).chars().count() / 4, "folder": skills_dir()})
+}
+#[tauri::command]
+pub fn skill_view(name: String) -> Result<String, String> { ai::skills::view(&skills_dir(), &name) }
+/// `path` is the SKILL.md the user picked; its folder is imported.
+#[tauri::command]
+pub fn skill_import(path: String) -> Result<Value, String> {
+    let p = std::path::Path::new(&path);
+    if p.file_name().map(|n| n != "SKILL.md").unwrap_or(true) { return Err("choose the SKILL.md file inside the skill's folder".into()); }
+    let from = p.parent().ok_or("no folder")?;
+    if from.starts_with(skills_dir()) { return Err("that skill is already installed".into()); }
+    ai::skills::import(&ai::core().db, &skills_dir(), from)
+}
+#[tauri::command]
+pub fn skill_export(name: String) -> Result<String, String> { ai::skills::export(&skills_dir(), &name, &crate::util::media_dir().join("Skills")).map(|p| p.to_string_lossy().to_string()) }
+#[tauri::command]
+pub fn skill_remove(name: String) -> Result<(), String> {
+    let c = ai::core();
+    ai::skills::remove(&c.db, &skills_dir(), &name)?;
+    registry::sync_builtins(&c.db, &builtins(c))
+}
 
 /// What this PC has. Voice detection starts a PowerShell process, so it is done once per run.
 pub fn snapshot() -> Env {
@@ -132,7 +179,7 @@ mod tests {
         for t in c.tools.describe() { let n = t["name"].as_str().unwrap(); assert!(TOOL_META.iter().any(|m| m.0 == n), "add search words for {n}"); }
         registry::sync_builtins(&c.db, &all).unwrap();
         let index = registry::index(&registry::list(&c.db, &Env::default()));
-        assert!(index.chars().count() / 4 < 800, "the index must stay small: {} tokens", index.chars().count() / 4);
+        assert!(index.chars().count() / 4 < 1600, "the index must stay small: {} tokens", index.chars().count() / 4);
     }
 
     #[test]

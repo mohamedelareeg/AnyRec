@@ -148,4 +148,9 @@ export const AR_AI = {
   "No plugins.": "لا توجد إضافات.",
   "A plugin that is switched on has full access to AnyRec and your files through it. Only switch on code you trust. A plugin whose file changes is switched off again; changes apply after restarting AnyRec.": "الإضافة المفعّلة تملك وصولًا كاملًا إلى AnyRec وملفاتك من خلاله. فعّل فقط ما تثق به. إذا تغير ملف الإضافة تتوقف من جديد، وتسري التغييرات بعد إعادة تشغيل AnyRec.",
   "Enter the price of this model to use it. Without a price, spend caps cannot protect you.": "أدخل سعر هذا النموذج لاستخدامه. بدون سعر لا تستطيع حدود الإنفاق حمايتك.",
+  "Skills": "المهارات",
+  "Instructions the agent loads when a task calls for them (the open Agent Skills format). Only names and descriptions are sent until one is used. Scripts are never run. Imported and suggested skills stay off until you switch them on; read them first. Changes apply to new chats.": "تعليمات يحمّلها المساعد عند حاجة المهمة إليها (صيغة Agent Skills المفتوحة). لا تُرسل إلا الأسماء والأوصاف حتى تُستخدم إحداها. لا تُشغَّل أي سكربتات. المهارات المستوردة والمقترحة تبقى موقوفة حتى تفعّلها، فاقرأها أولًا. التغييرات تسري على المحادثات الجديدة.",
+  "Import a skill (choose its SKILL.md)": "استيراد مهارة (اختر ملف SKILL.md)",
+  "Read": "قراءة",
+  "Remove skill?": "إزالة المهارة؟",
 };

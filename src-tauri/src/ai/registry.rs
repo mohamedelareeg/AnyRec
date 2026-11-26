@@ -89,6 +89,7 @@ fn put(db: &Db, m: &Manifest, status: &str, source: &str, note: Option<&str>) ->
 pub fn sync_builtins(db: &Db, manifests: &[Manifest]) -> Result<(), String> {
     for m in manifests {
         validate(m).map_err(|e| format!("{}: {e}", m.id))?;
+        if row(db, &m.id).is_some_and(|r| r.3 == "folder") { continue; }
         let status = row(db, &m.id).filter(|r| r.3 == "builtin").map(|r| r.2).unwrap_or_else(|| "enabled".into());
         put(db, m, &status, "builtin", None)?;
     }
@@ -127,6 +128,7 @@ pub fn set_enabled(db: &Db, actor: &str, id: &str, on: bool) -> Result<(), Strin
     if !on && super::hooks::is_locked(id) { return Err("this is a safety hook and cannot be switched off".into()); }
     if on {
         let m: Manifest = serde_json::from_str(&r.0).map_err(|e| e.to_string())?;
+        if let Some(p) = m.permissions["blocked"].as_str() { return Err(format!("this cannot be enabled: its text contains \"{p}\"")); }
         if let Some(p) = suspicious(&m).filter(|_| r.3 != "builtin") { return Err(format!("this manifest cannot be enabled: its text contains \"{p}\"")); }
     }
     let status = if on { "enabled" } else { "disabled" };
@@ -142,6 +144,25 @@ pub fn uninstall(db: &Db, actor: &str, id: &str) -> Result<(), String> {
     audit(db, actor, "uninstall", id, "removed by the user");
     Ok(())
 }
+
+/// A skill folder on disk (source "folder"). New or changed content is quarantined; unchanged content keeps the user's choice.
+pub fn put_folder(db: &Db, actor: &str, m: &Manifest, flagged: Option<String>, shadows_builtin: bool) -> Result<(), String> {
+    validate(m)?;
+    let hash = hash_value(&serde_json::to_value(m).map_err(|e| e.to_string())?);
+    let before = row(db, &m.id);
+    if before.as_ref().is_some_and(|r| r.3 == "folder" && r.1 == hash) { return Ok(()); }
+    let note = flagged.unwrap_or_else(|| if shadows_builtin { "quarantined: replaces the built-in skill of the same name".into() } else if before.is_some() { "quarantined: the content changed".into() } else { "quarantined until you enable it".into() });
+    put(db, m, "quarantined", "folder", Some(&note))?;
+    audit(db, actor, if before.is_some() { "update" } else { "install" }, &m.id, &note);
+    Ok(())
+}
+/// Forget folder skills that are no longer on disk.
+pub fn prune_folders(db: &Db, keep: &[String]) {
+    let ids: Vec<String> = db.with(|c| { let mut s = c.prepare("SELECT id FROM capability WHERE source='folder'")?; let r = s.query_map([], |r| r.get(0))?; r.collect() }).unwrap_or_default();
+    for id in ids.iter().filter(|i| !keep.contains(i)) { forget_folder(db, id); }
+}
+pub fn forget_folder(db: &Db, id: &str) { if db.with(|c| c.execute("DELETE FROM capability WHERE id=?1 AND source='folder'", [id])).unwrap_or(0) > 0 { audit(db, "system", "uninstall", id, "the folder is gone"); } }
+pub fn source_and_signature(db: &Db, id: &str) -> Option<(String, Option<String>)> { row(db, id).map(|r| (r.3, serde_json::from_str::<Manifest>(&r.0).ok().and_then(|m| m.signature))) }
 
 /// Stop with a clear message when the user switched this capability off.
 pub fn require(db: &Db, id: &str) -> Result<(), String> { match blocked(db, id) { Some(state) => Err(format!("the capability {id} is {state}; enable it in Settings > Capabilities")), None => Ok(()) } }

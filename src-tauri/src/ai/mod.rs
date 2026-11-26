@@ -18,6 +18,7 @@ pub mod registry;
 pub mod router;
 pub mod rules;
 pub mod secrets;
+pub mod skills;
 pub mod social;
 pub mod tasks;
 pub mod tts_sapi;

@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -148,6 +148,8 @@ export async function renderSettings(el) {
     films: () => `<h2>AI films (preview)</h2><p class="sd">Idea → script and shot list → your approval → images, narration, music → one MP4 with subtitles and a quality report. A capability that is not connected stops the film with a clear message; nothing is faked.</p><div id="films"><div class="mut">Loading…</div></div>`,
     social: () => `<h2>Publishing (preview)</h2><p class="sd">A content calendar with a scheduler, per-platform daily limits, approval before anything is posted, and an AI-generated flag on every post. No platform account is connected yet: due posts stop with a clear "not connected" message. Metrics appear only when a platform reports them.</p><div id="social"><div class="mut">Loading…</div></div>`,
     rules: () => `<h2>Rules &amp; hooks</h2><p class="sd">Guidance rules are told to the agent. Check and block rules are enforced by the app when you publish. Suggested and imported rules stay off until you switch them on. New rules apply to new chats.</p><div id="rules"><div class="mut">Loading…</div></div>`,
+    skills: () => `<h2>Skills</h2><p class="sd">Instructions the agent loads when a task calls for them (the open Agent Skills format). Only names and descriptions are sent until one is used. Scripts are never run. Imported and suggested skills stay off until you switch them on; read them first. Changes apply to new chats.</p>
+      <div class="row gap wrap"><button class="btn sm" id="skimp">Import a skill (choose its SKILL.md)</button><span class="mut" id="skinfo"></span></div><div id="skills"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -189,6 +191,7 @@ export async function renderSettings(el) {
     if (sec === "aicore" && !q) renderAi();
     if (sec === "caps" && !q) bindCaps();
     if (sec === "rules" && !q) renderRules();
+    if (sec === "skills" && !q) renderSkills();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -300,6 +303,22 @@ export async function renderSettings(el) {
     $("#rexp", box).onclick = () => run(async () => toast(`Saved ${await api.rulesExport()}`, "ok"));
     $$("[data-rule]", box).forEach((r) => { const id = r.dataset.rule; r.querySelector("[data-ron]").onclick = (e) => { const on = !!e.currentTarget.dataset.ron; run(() => api.ruleEnable(id, on)); }; r.querySelector("[data-rdel]").onclick = async () => { if (await confirmDialog("Remove rule?", r.querySelector("span").textContent, "Remove")) run(() => api.ruleRemove(id)); }; });
     $$("[data-hook]", box).forEach((h) => { const b = h.querySelector("[data-hon]"); if (b) b.onclick = () => { const on = !!b.dataset.hon; run(() => api.capEnable(h.dataset.hook, on)); }; });
+  }
+  async function renderSkills() {
+    const d = await api.skillList(); const box = $("#skills", el); if (!box) return;
+    $("#skinfo", el).textContent = `Index about ${d.indexTokens} tokens`;
+    box.innerHTML = d.skills.map((s) => { const m = s.manifest, name = m.id.slice(6), own = s.source === "folder";
+      return `<div class="capr ${s.status === "enabled" ? "ready" : s.status}" data-skill="${esc(name)}"><div class="grow"><b dir="ltr">${esc(name)}</b> <span class="capst">${s.status === "enabled" ? "on" : esc(s.status)}</span><div dir="auto">${esc(m.description)}</div>${s.note ? `<small>${esc(s.note)}</small>` : ""}<small class="mut">${own ? "yours" : "built-in"}</small><pre class="skbody" hidden></pre></div>
+        <button class="btn sm" data-sk="view">Read</button><button class="btn sm" data-sk="export">Export</button>${own ? '<button class="btn sm" data-sk="remove">Remove</button>' : ""}<button class="btn sm ${s.status === "enabled" ? "" : "pri"}" data-on="${s.status === "enabled" ? "" : "1"}">${s.status === "enabled" ? "Disable" : "Enable"}</button></div>`; }).join("");
+    const run = async (f) => { try { await f(); renderSkills(); } catch (e) { toast(String(e), "err"); } };
+    $("#skimp", el).onclick = () => run(async () => { const f = await api.pickFile([{ name: "SKILL.md", extensions: ["md"] }]); if (!f) return; const r = await api.skillImport(typeof f === "string" ? f : f.path); toast(r.skipped.length ? `Imported, switched off. Left out: ${r.skipped.join(", ")}` : "Imported, switched off", "ok"); });
+    $$("[data-skill]", box).forEach((row) => {
+      const name = row.dataset.skill, body = row.querySelector(".skbody");
+      row.querySelector('[data-sk="view"]').onclick = async () => { try { if (!body.hidden) { body.hidden = true; return; } body.textContent = await api.skillView(name); body.hidden = false; } catch (e) { toast(String(e), "err"); } };
+      row.querySelector('[data-sk="export"]').onclick = async () => { try { toast(`Saved to ${await api.skillExport(name)}`, "ok"); } catch (e) { toast(String(e), "err"); } };
+      row.querySelector('[data-sk="remove"]')?.addEventListener("click", async () => { if (await confirmDialog("Remove skill?", `${name} is moved to the Recycle Bin.`, "Remove")) run(() => api.skillRemove(name)); });
+      row.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.capEnable(`skill.${name}`, on)); };
+    });
   }
   let capQuery = "", capTimer = null;
   function bindCaps() {

@@ -96,7 +96,7 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | MCP OAuth and client metadata | PLANNED |  |
 | MCP host: catalog, OAuth, stdio sandbox | PLANNED |  |
 | MCP host: namespacing, allowlists, poisoning defence, lazy schemas | PLANNED |  |
-| Agent Skills | PLANNED | a skill manifest can be registered, not run |
+| Agent Skills | IMPLEMENTED+VERIFIED | SKILL.md, progressive disclosure, 13 built-ins, folder import/export, scan, agent proposals; no scripts, zip/git import or workspace/project scopes; not tried with a live model |
 | layered rules and AGENTS.md | IMPLEMENTED+VERIFIED | agent guidance and publishing checks; no natural-language editor card or per-turn selection |
 | hooks | IMPLEMENTED+VERIFIED | five built-in code hooks on four events; no webhook, judge or human hooks, no time limits |
 | agent manifests | IMPLEMENTED-UNVERIFIED | one built-in manifest |

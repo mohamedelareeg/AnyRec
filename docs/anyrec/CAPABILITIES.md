@@ -88,5 +88,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Capability registry, index, availability, on/off, manifest import/export | IMPLEMENTED+VERIFIED (keyword + trigram search; no embeddings, signatures or runtimes for imports) | `ai::registry::tests`, `ai_capabilities::tests`, `scripts/t_caps.js` |
 | Task system: dependency trees, checklists with evidence, leases, tool-task runner, films as tasks, Tasks screen | IMPLEMENTED+VERIFIED (core; see COVERAGE.md for what is missing) | `ai::tasks::tests`, `ai_tasks::tests`, `scripts/t_tasks.js` |
 | Layered rules, built-in hooks, price guard, plugin opt-in | IMPLEMENTED+VERIFIED (core; see COVERAGE.md) | `ai::rules::tests`, `ai::hooks::tests`, `ai_rules::tests`, `scripts/t_rules.js` |
+| Agent Skills (format, 13 built-ins, quarantine, load on demand) | IMPLEMENTED+VERIFIED (no live model; no scripts) | `ai::skills::tests`, `scripts/t_skills.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).
