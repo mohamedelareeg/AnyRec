@@ -2,6 +2,7 @@
 
 //! AnyRec AI platform foundations (Milestone 1): state, assets, durable workflows, tools, permissions, providers.
 pub mod agent;
+pub mod agents;
 pub mod analyze;
 pub mod assemble;
 pub mod assets;

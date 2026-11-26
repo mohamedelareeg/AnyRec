@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -151,6 +151,7 @@ export async function renderSettings(el) {
     skills: () => `<h2>Skills</h2><p class="sd">Instructions the agent loads when a task calls for them (the open Agent Skills format). Only names and descriptions are sent until one is used. Scripts are never run. Imported and suggested skills stay off until you switch them on; read them first. Changes apply to new chats.</p>
       <div class="row gap wrap"><button class="btn sm" id="skimp">Import a skill (choose its SKILL.md)</button><span class="mut" id="skinfo"></span></div><div id="skills"><div class="mut">Loading…</div></div>`,
     mcp: () => `<h2>MCP servers</h2><p class="sd">Connect tools from other programs and services. Every tool starts off. Allow only what you need, and say what each can do: "destructive" always asks first. A tool that changes is switched off until you review it. A local server is a normal program with your rights.</p><div id="mcpbox"><div class="mut">Loading…</div></div>`,
+    agents: () => `<h2>Agents</h2><p class="sd">An agent is a role with instructions, a model, the tools it may use and hard limits. Pick one when you start a chat, or let the producer call them as helpers. Suggested agents stay off until you switch them on.</p><div id="agentsbox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -194,6 +195,7 @@ export async function renderSettings(el) {
     if (sec === "rules" && !q) renderRules();
     if (sec === "skills" && !q) renderSkills();
     if (sec === "mcp" && !q) renderMcp();
+    if (sec === "agents" && !q) renderAgents();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -352,6 +354,28 @@ export async function renderSettings(el) {
         row.querySelector("[data-al]").onclick = (e) => { const on = !!e.currentTarget.dataset.al; run(() => api.mcpAllow(server, tool, on, kind())); };
         row.querySelector("[data-se]").onchange = () => { const on = row.classList.contains("ready"); run(() => api.mcpAllow(server, tool, on, kind())); };
       });
+    });
+  }
+  async function renderAgents() {
+    const d = await api.agentProfiles(); const box = $("#agentsbox", el); if (!box) return;
+    box.innerHTML = `
+      <div class="sg">New agent</div>
+      <div class="row gap wrap"><input class="in" id="gname" placeholder="name, e.g. shorts-editor" style="width:200px"><input class="in" id="gdesc" placeholder="What it does, in one line" style="width:360px"></div>
+      <textarea class="in" id="gins" rows="3" placeholder="Instructions" style="width:100%;margin-top:8px"></textarea>
+      <div class="row gap wrap" style="margin-top:8px"><select class="in" id="gmodel">${d.models.map((m) => `<option ${m === "claude-sonnet-5-5" ? "selected" : ""}>${m}</option>`).join("")}</select>
+        <label class="mut">Steps <input class="in" type="number" id="gsteps" min="1" max="24" value="8" style="width:70px"></label><label class="mut">Spend limit $ <input class="in" type="number" id="gusd" min="0.01" step="0.05" value="0.5" style="width:90px"></label></div>
+      <div class="gtools">${d.tools.filter((t) => !t.startsWith("agent.")).map((t) => `<label><input type="checkbox" value="${esc(t)}"> <span dir="ltr">${esc(t)}</span></label>`).join("")}</div>
+      <div class="rowa"><button class="btn pri" id="gadd">Add agent</button></div>
+      <div class="sg">Agents</div>
+      ${d.agents.map((a) => `<div class="capr ${a.enabled ? "ready" : "disabled"}" data-ag="${esc(a.name)}"><div class="grow"><b dir="ltr">${esc(a.name)}</b> <span class="capst">${a.enabled ? "on" : "off"}</span><div dir="auto">${esc(a.description)}</div><small class="mut" dir="ltr">${esc(a.model)} · ${a.max_steps} steps · $${a.max_usd} · ${esc(a.tools.join(", "))}</small><pre class="skbody" hidden>${esc(a.instructions)}</pre></div>
+        <button class="btn sm" data-g="read">Read</button>${a.builtin ? "" : '<button class="btn sm" data-g="remove">Remove</button>'}<button class="btn sm ${a.enabled ? "" : "pri"}" data-on="${a.enabled ? "" : "1"}">${a.enabled ? "Disable" : "Enable"}</button></div>`).join("")}`;
+    const run = async (f) => { try { await f(); renderAgents(); } catch (e) { toast(String(e), "err"); } };
+    $("#gadd", box).onclick = () => run(() => api.agentProfileAdd({ name: $("#gname", box).value.trim(), description: $("#gdesc", box).value.trim(), instructions: $("#gins", box).value.trim(), model: $("#gmodel", box).value, effort: "medium", tools: $$(".gtools input:checked", box).map((x) => x.value), max_steps: +$("#gsteps", box).value || 0, max_usd: +$("#gusd", box).value || 0 }));
+    $$("[data-ag]", box).forEach((r) => {
+      const name = r.dataset.ag;
+      r.querySelector('[data-g="read"]').onclick = () => { const p = r.querySelector(".skbody"); p.hidden = !p.hidden; };
+      r.querySelector('[data-g="remove"]')?.addEventListener("click", async () => { if (await confirmDialog("Remove agent?", name, "Remove")) run(() => api.agentProfileRemove(name)); });
+      r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.agentProfileEnable(name, on)); };
     });
   }
   let capQuery = "", capTimer = null;

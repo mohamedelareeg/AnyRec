@@ -16,6 +16,7 @@ pub fn register(core: &Core) {
     crate::ai_tasks::register_tools(core);
     crate::ai_rules::register_tools(core);
     crate::ai_capabilities::register_skill_tools(core);
+    crate::ai_capabilities::register_agent_tools(core);
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
     core.tools.register(Tool::new(
@@ -310,7 +311,7 @@ pub fn agent_delete(id: String) { ai::agent::stop(&id); ai::agent::delete(ai::co
 pub fn agent_stop(id: String) { ai::agent::stop(&id) }
 /// Start working on a message in the background; progress arrives as `agent-event`. Returns the chat id.
 #[tauri::command]
-pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files: Vec<String>, model: String, effort: String) -> Result<String, String> {
+pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files: Vec<String>, model: String, effort: String, agent: Option<String>) -> Result<String, String> {
     use tauri::Emitter;
     if !ai::agent::MODELS.contains(&model.as_str()) { return Err("unknown model".into()); }
     ai::registry::require(&ai::core().db, "agent.producer")?;
@@ -320,6 +321,11 @@ pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files
     let llm = ClaudeLlm::new(&model);
     ai::provider::Llm::health(&llm).map_err(|e| e.msg)?;
     let mut session = id.and_then(|i| ai::agent::load(ai::core(), &i)).filter(|s| s.is_object()).unwrap_or_else(ai::agent::new_session);
+    // the agent is chosen when a chat starts and stays for its whole history
+    if session["messages"].as_array().map_or(true, |m| m.is_empty()) {
+        if let Some(name) = agent.filter(|a| !a.is_empty()) { let p = ai::agents::usable(&ai::core().db, &name)?; session["agent"] = json!(p.name); session["profile"] = ai::agents::snapshot(&p); }
+    } else if let Some(name) = session["agent"].as_str() { ai::agents::usable(&ai::core().db, name)?; }
+    let model = session["profile"]["model"].as_str().map(String::from).unwrap_or(model);
     let chat = session["id"].as_str().unwrap_or_default().to_string();
     let cancel = ai::agent::begin(&chat).ok_or("this chat is still working")?;
     let out = chat.clone();

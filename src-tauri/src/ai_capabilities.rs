@@ -23,6 +23,8 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("task.create", &["plan work", "new task", "break down", "مهمة جديدة", "خطة"], &[]),
     ("task.claim", &["next task", "take task", "المهمة التالية"], &[]),
     ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
+    ("agent.list", &["agents", "helpers", "profiles", "المساعدين"], &[]),
+    ("agent.propose", &["new agent", "create agent", "make me an agent", "مساعد جديد"], &[]),
     ("skill.load", &["instructions", "how to", "playbook", "مهارة"], &[]),
     ("skill.read", &["reference file", "skill files"], &[]),
     ("skill.propose", &["save as skill", "remember how", "recipe", "احفظ كمهارة"], &[]),
@@ -56,6 +58,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
         out.push(m);
     }
     out.extend(ai::skills::builtin_manifests());
+    out.extend(ai::agents::builtins().into_iter().map(|p| builtin(format!("agent.{}", p.name), "agent", p.description.clone(), &[p.name.as_str()], &["anthropic"], &[], "spend")));
     out.push(builtin("mcp.anyrec".into(), "mcp_server", "Offers AnyRec tools to outside agents over standard input and output.".into(), &["mcp", "external agent", "integration"], &[], &[], "read"));
     for (id, what, need, words) in [("anthropic", "Claude language model for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
         out.push(builtin(format!("provider.{id}"), "provider", what.into(), &words.split(' ').collect::<Vec<_>>(), &[need], &[], "read"));
@@ -69,6 +72,33 @@ pub fn register_builtins(core: &Core) -> Result<(), String> {
     Ok(())
 }
 pub fn skills_dir() -> std::path::PathBuf { let d = crate::util::data_dir().join("skills"); let _ = std::fs::create_dir_all(&d); d }
+
+/// Agent tools: listing is read-only; proposing writes a profile that stays off until the user enables it.
+pub fn register_agent_tools(core: &Core) {
+    core.tools.register(Tool::new("agent.list", "Agent profiles with their tools and limits.", SideEffect::Read, json!({"type": "object"}), |core, _| Ok(json!(ai::agents::list(&core.db)))));
+    core.tools.register(Tool::new("agent.propose", "Draft a new agent from what the user described: name, description, instructions, model, effort, tools, max_steps, max_usd. It stays off until the user enables it in Settings > Agents.", SideEffect::Write,
+        json!({"type": "object", "required": ["name", "description", "instructions", "tools"], "properties": {"name": {"type": "string"}, "description": {"type": "string"}, "instructions": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"}, "tools": {"type": "array", "items": {"type": "string"}}, "max_steps": {"type": "integer"}, "max_usd": {"type": "number"}}}),
+        |core, a| {
+            let mut a = a.clone(); if let Some(o) = a.as_object_mut() { o.remove("idempotency_key"); o.remove("enabled"); o.remove("builtin"); }
+            let mut p: ai::agents::Profile = serde_json::from_value(a).map_err(|e| format!("invalid agent: {e}"))?;
+            if p.model.is_empty() { p.model = "claude-sonnet-5-5".into(); }
+            if p.effort.is_empty() { p.effort = "medium".into(); }
+            if p.max_steps == 0 { p.max_steps = 8; }
+            if p.max_usd <= 0.0 { p.max_usd = 0.5; }
+            let name = p.name.clone();
+            ai::agents::add(&core.db, "agent", p, &tool_names(core)).map(|_| json!({"name": name, "enabled": false}))
+        }));
+}
+fn tool_names(core: &Core) -> Vec<String> { core.tools.describe().iter().filter_map(|t| t["name"].as_str().map(String::from)).collect() }
+
+#[tauri::command]
+pub fn agent_profiles() -> Value { let c = ai::core(); json!({"agents": ai::agents::list(&c.db), "tools": tool_names(c), "models": ai::agent::MODELS}) }
+#[tauri::command]
+pub fn agent_profile_add(profile: ai::agents::Profile) -> Result<(), String> { let c = ai::core(); ai::agents::add(&c.db, "user", profile, &tool_names(c)) }
+#[tauri::command]
+pub fn agent_profile_enable(name: String, on: bool) -> Result<(), String> { ai::agents::set_enabled(&ai::core().db, &name, on) }
+#[tauri::command]
+pub fn agent_profile_remove(name: String) -> Result<(), String> { ai::agents::remove(&ai::core().db, &name) }
 
 /// Skill tools: loading is read-only; proposing writes a quarantined skill the user must enable.
 pub fn register_skill_tools(core: &Core) {
@@ -179,7 +209,7 @@ mod tests {
         for t in c.tools.describe() { let n = t["name"].as_str().unwrap(); assert!(TOOL_META.iter().any(|m| m.0 == n), "add search words for {n}"); }
         registry::sync_builtins(&c.db, &all).unwrap();
         let index = registry::index(&registry::list(&c.db, &Env::default()));
-        assert!(index.chars().count() / 4 < 1600, "the index must stay small: {} tokens", index.chars().count() / 4);
+        assert!(index.chars().count() / 4 < 1800, "the index must stay small: {} tokens", index.chars().count() / 4);
     }
 
     #[test]

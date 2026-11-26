@@ -9,7 +9,7 @@ const MODEL_NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5":
 const TOOL_NAMES = {
   "studio.capabilities": "Check what is connected", "film.script": "Prepare the film", "film.start": "Start a film", "film.status": "Check the film", "film.wait": "Wait for the film",
   "media.list": "Look through your library", "media.delete": "Move recordings to the Recycle Bin", "footage.analyze": "Analyse footage", "footage.cut": "Cut footage",
-  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "skill.load": "Load a skill", "skill.read": "Read a skill file", "skill.propose": "Suggest a skill", "rule.list": "Read your rules", "rule.propose": "Suggest a rule", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
+  "studio.projects": "List Studio projects", "task.create": "Plan tasks", "task.list": "Check tasks", "task.get": "Read a task", "task.claim": "Take a task", "task.submit": "Report on a task", "agent_delegate": "Call helpers", "agent.delegate": "Call helpers", "agent.list": "List agents", "agent.propose": "Suggest an agent", "skill.load": "Load a skill", "skill.read": "Read a skill file", "skill.propose": "Suggest a skill", "rule.list": "Read your rules", "rule.propose": "Suggest a rule", "capability.search": "Find a capability", "capability.get": "Read a capability", "social.list": "Read the publishing calendar", "social.schedule": "Schedule a post", "app.info": "Read app information",
 };
 const IDEAS = ["Make a 30-second product intro from the files I attach", "Write a three-shot script about our new feature, then prepare the film", "Find the silent and frozen parts in my latest recording"];
 const FILE_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "aac", "flac", "ogg"];
@@ -32,6 +32,7 @@ export async function renderAgent(el) {
           <div class="ag-bar">
             <button class="ibtn" id="agAttach" title="Attach pictures, videos or audio">${icon("plus", 17)}</button>
             <select class="sel" id="agMode" title="How much the agent may do without asking"></select>
+            <select class="sel" id="agWho" title="Which agent answers. Fixed for the chat."></select>
             <select class="sel" id="agModel" title="Model"></select>
             <select class="sel" id="agEffort" title="Thinking effort"><option value="low">Fast</option><option value="medium">Balanced</option><option value="high">Thorough</option></select>
             <span class="sp"></span><span class="mut" id="agCost"></span>
@@ -81,6 +82,7 @@ export async function renderAgent(el) {
     if (live?.thinking) h += `<details class="ag-think live" ${openThink ? "open" : ""}><summary><i class="spin sm"></i> Thinking… ${Math.round((Date.now() - live.since) / 1000)} s</summary><div dir="auto">${markdown(live.thinking)}</div></details>`;
     if (live?.text) h += `<div class="ag-ai live">${markdown(live.text).replace(/((?:<\/(?:p|li|h4|code|pre|ul|ol)>)+)$/, '<span class="ag-caret"></span>$1')}</div>`;
     for (const t of live?.tools || []) h += toolCard({ name: t.name, input: {}, raw: t.raw, running: true });
+    for (const [name, state] of Object.entries(live?.helpers || {})) h += `<div class="ag-note">${state === "working" ? '<i class="spin sm"></i> ' : ""}Helper ${esc(name)}: ${esc(state)}</div>`;
     for (const a of approvals.values()) h += `<div class="ag-approve"><b>${esc(TOOL_NAMES[a.tool] || a.tool)}</b><p class="mut">${esc(a.reason)}</p><pre dir="ltr">${esc(pretty(a.args))}</pre><div class="row gap"><button class="btn pri sm" data-yes="${esc(a.id)}">Approve</button><button class="btn sm" data-no="${esc(a.id)}">Reject</button></div></div>`;
     if (!h) h = `<div class="ag-wait"><i class="spin sm"></i> Working…</div>`;
     box.innerHTML = h;
@@ -148,7 +150,7 @@ export async function renderAgent(el) {
     busy = true; live = null; session ??= { timeline: [] }; syncSend();
     if (!session.timeline.length) drawThread();
     try {
-      chat = await api.agentSend(chat, text, sent, $("#agModel", el).value, $("#agEffort", el).value);
+      chat = await api.agentSend(chat, text, sent, $("#agModel", el).value, $("#agEffort", el).value, $("#agWho", el).value);
       sessionStorage.setItem("agentChat", chat); input.value = ""; files = []; drawFiles(); grow();
     } catch (e) { busy = false; toast(String(e), "err"); drawThread(); syncSend(); }
   }
@@ -166,6 +168,7 @@ export async function renderAgent(el) {
     else if (e.type === "text" && live) { live.text += e.delta; paint(); }
     else if (e.type === "tool_start" && live) { if (e.name !== "plan_update") live.tools.push({ id: e.id, name: e.name, raw: "" }); paint(); }
     else if (e.type === "tool_input" && live) { const t = live.tools.find((x) => x.id === e.id); if (t) { t.raw += e.delta; paint(); } }
+    else if (e.type === "helper" && live) { live.helpers = { ...(live.helpers || {}), [e.agent]: e.status }; paint(); }
     else if (e.type === "approval") { approvals.set(e.id, e); paint(); }
     else if (e.type === "approval_done") { approvals.delete(e.id); paint(); }
     else if (e.type === "plan") { session ??= { timeline: [] }; session.plan = e.steps; drawRight(); }
@@ -185,6 +188,7 @@ export async function renderAgent(el) {
     session = got?.session || null; chat = session ? id : null; busy = !!got?.running;
     if (chat) sessionStorage.setItem("agentChat", chat); else sessionStorage.removeItem("agentChat");
     drawThread(); drawRight(); syncSend(); drawList();
+    const who = $("#agWho", el); who.value = session?.agent || ""; who.disabled = !!session?.messages?.length;
     const f = findFilm(session?.timeline || []); if (f) watchFilm(f).catch(() => {});
   }
   function onKey(e) { if (e.key === "Escape" && busy && !document.querySelector(".overlay")) api.agentStop(chat); }
@@ -201,6 +205,8 @@ export async function renderAgent(el) {
   $("#agModel", el).innerHTML = info.models.map((m) => `<option value="${m}">${MODEL_NAMES[m] || m}</option>`).join("");
   $("#agModel", el).value = info.models.includes(settings.agentModel) ? settings.agentModel : info.models[0];
   $("#agEffort", el).value = settings.agentEffort || "medium";
+  const profiles = (await api.agentProfiles()).agents.filter((a) => a.enabled); if (!alive) return;
+  $("#agWho", el).innerHTML = `<option value="">Producer</option>` + profiles.map((a) => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join("");
   $("#agModel", el).onchange = (e) => { settings.agentModel = e.target.value; saveSettings("agentModel"); drawBanner(); syncSend(); };
   $("#agEffort", el).onchange = (e) => { settings.agentEffort = e.target.value; saveSettings("agentEffort"); };
   $("#agMode", el).innerHTML = [["assistant", "Read only"], ["approval", "Ask first"], ["supervised", "Supervised"], ["autonomous", "Autonomous"]].map(([k, n]) => `<option value="${k}">${n}</option>`).join("");

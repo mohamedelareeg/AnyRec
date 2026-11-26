@@ -164,4 +164,13 @@ export const AR_AI = {
   "Block": "منع",
   "No servers yet.": "لا توجد خوادم بعد.",
   "Remove server?": "إزالة الخادم؟",
+  "Agents": "المساعدون",
+  "An agent is a role with instructions, a model, the tools it may use and hard limits. Pick one when you start a chat, or let the producer call them as helpers. Suggested agents stay off until you switch them on.": "المساعد دور له تعليمات ونموذج وأدوات مسموحة وحدود صارمة. اختر أحدها عند بدء محادثة، أو دع المنتج يستدعيهم للمساعدة. المساعدون المقترحون يبقون موقوفين حتى تفعّلهم.",
+  "New agent": "مساعد جديد",
+  "Add agent": "إضافة مساعد",
+  "What it does, in one line": "ماذا يفعل في سطر واحد",
+  "Instructions": "التعليمات",
+  "Remove agent?": "إزالة المساعد؟",
+  "Producer": "المنتج",
+  "Call helpers": "استدعاء مساعدين",
 };

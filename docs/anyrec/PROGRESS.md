@@ -3,6 +3,14 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 6: agent profiles and helpers (26 Nov 2026)
+- `ai/agents.rs`: profiles (instructions, model, effort, tool allow-list, step and spend limits), four built-ins, user and agent-drafted profiles (drafts start off).
+- The producer can call up to 3 helpers in parallel (`agent_delegate`): each sees only its task and its allowed tools, cannot delegate, returns a short result; approvals still reach the user; cost counts against the chat.
+- Loop guard: the same call three times running is refused, and the run ends if it keeps happening.
+- UI: Settings > Agents, agent picker in the chat (fixed per chat).
+- Verified: unit tests with a mock model, `scripts/t_agents.js` in a packaged debug build. **No live model run**, so delegation quality is unknown.
+- Not done: helper questions bubbling to the user, handoff messages other than task and result, re-planning, per-agent memory, output schemas, A2A.
+
 ## Agent platform slice 5: MCP host and server (26 Nov 2026)
 - Specification revision 2026-07-28 read from modelcontextprotocol.io (core, stdio, Streamable HTTP, discovery, versioning, tools, resources, prompts). Pagination, caching, MRTR and subscription pages were not read in full.
 - Host (`ai/mcp_host.rs`): local programs and web servers, current revision with fallback to the `initialize` handshake. Tools start off, default to "destructive", are pinned to name + description + schema and re-checked before each call, namespaced `mcp.<server>.<tool>`, capped at 20k characters and 30 calls a minute, failing servers switch off after 5 errors. Local programs get a minimal environment and need a Windows confirmation to add.

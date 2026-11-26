@@ -8,6 +8,9 @@ use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, Arc, Mute
 
 pub const MODELS: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 const MAX_TURNS: usize = 24;
+const MAX_HELPERS: usize = 3;
+/// The same call with the same input this many times in a row is refused.
+const REPEAT_LIMIT: u32 = 3;
 
 const SYSTEM: &str = "You are the producer inside AnyRec, a Windows screen recorder and video studio. You help the user make videos with the tools you are given.\n\
 How to work: for a task with several steps, first call plan_update with the steps, and update it as you go. Say briefly what you are about to do, then call tools. \
@@ -26,6 +29,21 @@ pub fn tool_defs(core: &Core) -> Vec<Value> {
     let mut v: Vec<Value> = core.tools.describe().into_iter().filter(|t| t["name"] != "llm.complete").map(|t| json!({"name": wire(t["name"].as_str().unwrap_or("")), "description": t["description"], "input_schema": t["inputSchema"], "eager_input_streaming": true})).collect();
     v.push(json!({"name": "plan_update", "description": "Show the user the plan for this task as a checklist. Call it again whenever a step starts or finishes.", "eager_input_streaming": true,
         "input_schema": {"type": "object", "required": ["steps"], "properties": {"steps": {"type": "array", "items": {"type": "object", "required": ["title", "status"], "properties": {"title": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "active", "done", "failed"]}}}}}}}));
+    v
+}
+
+/// The profile this run acts as, if it is not the producer.
+fn profile(session: &Value) -> Option<super::agents::Profile> { serde_json::from_value(session["profile"].clone()).ok() }
+
+/// The tools offered to a run: a profile sees only its allow-list; helpers get no plan and cannot delegate.
+fn offered(core: &Core, session: &Value) -> Vec<Value> {
+    let (p, helper) = (profile(session), session["sub"] == json!(true));
+    let mut v: Vec<Value> = tool_defs(core).into_iter().filter(|t| { let n = unwire(t["name"].as_str().unwrap_or("")); if t["name"] == "plan_update" { !helper } else { p.as_ref().map_or(true, |p| super::agents::allows(&p.tools, &n)) } }).collect();
+    let helpers = session["helpers"].as_str().unwrap_or("");
+    if p.is_none() && !helper && !helpers.is_empty() {
+        v.push(json!({"name": "agent_delegate", "description": format!("Hand self-contained pieces of work to helper agents. They see only the task you write, so include what they need. Up to {MAX_HELPERS} run in parallel and each returns a short result. Helpers:\n{helpers}"), "eager_input_streaming": true,
+            "input_schema": {"type": "object", "required": ["jobs"], "properties": {"jobs": {"type": "array", "items": {"type": "object", "required": ["agent", "task"], "properties": {"agent": {"type": "string"}, "task": {"type": "string"}}}}}}}));
+    }
     v
 }
 
@@ -180,7 +198,51 @@ impl Run<'_> {
         }
     }
 
+    /// Run helpers side by side. Their approvals reach the user; their own conversation does not enter this one.
+    fn delegate(&self, session: &mut Value, input: &Value) -> (String, bool) {
+        if session["sub"] == json!(true) || profile(session).is_some() { return ("only the producer can call helpers".into(), true); }
+        let jobs = input["jobs"].as_array().cloned().unwrap_or_default();
+        if jobs.is_empty() || jobs.len() > MAX_HELPERS { return (format!("give 1 to {MAX_HELPERS} jobs"), true); }
+        let chat = session["id"].as_str().unwrap_or("").to_string();
+        let mut ready = vec![];
+        for j in &jobs {
+            let (name, task) = (j["agent"].as_str().unwrap_or(""), j["task"].as_str().unwrap_or("").trim());
+            if task.is_empty() || task.len() > 6000 { return ("each job needs a task of at most 6000 characters".into(), true); }
+            match super::agents::usable(&self.core.db, name) { Ok(p) => ready.push((p, task.to_string())), Err(e) => return (e, true) }
+        }
+        let shared = (session["rules"].clone(), session["skills"].clone());
+        let results: Vec<(Value, f64, u64)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = ready.iter().map(|(p, task)| { let (chat, shared) = (chat.clone(), shared.clone()); scope.spawn(move || {
+                (self.emit)(json!({"type": "helper", "agent": p.name, "status": "working"}));
+                let forward = |e: Value| if e["type"] == "approval" || e["type"] == "approval_done" { (self.emit)(e) };
+                let sub = Run { core: self.core, llm: self.llm, model: p.model.clone(), effort: p.effort.clone(), cancel: self.cancel.clone(), emit: &forward, approval_timeout: self.approval_timeout };
+                let mut s = new_session();
+                s["sub"] = json!(true); s["parent"] = json!(chat); s["profile"] = super::agents::snapshot(p); s["rules"] = shared.0; s["skills"] = shared.1;
+                let outcome = sub.help(&mut s, task);
+                let said = s["timeline"].as_array().into_iter().flatten().rev().find(|x| x["kind"] == "assistant").and_then(|x| x["text"].as_str()).unwrap_or("");
+                let used: Vec<Value> = s["timeline"].as_array().into_iter().flatten().filter(|x| x["kind"] == "tool").map(|x| json!({"tool": x["name"], "ok": x["ok"]})).collect();
+                (self.emit)(json!({"type": "helper", "agent": p.name, "status": if outcome.is_ok() { "done" } else { "failed" }}));
+                (json!({"agent": p.name, "ok": outcome.is_ok(), "error": outcome.err(), "result": said.chars().take(4000).collect::<String>(), "toolsUsed": used}), s["usd"].as_f64().unwrap_or(0.0), s["tokens"].as_u64().unwrap_or(0))
+            }) }).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| (json!({"ok": false, "error": "the helper stopped unexpectedly"}), 0.0, 0))).collect()
+        });
+        for (_, usd, tokens) in &results { session["usd"] = json!(session["usd"].as_f64().unwrap_or(0.0) + usd); session["tokens"] = json!(session["tokens"].as_u64().unwrap_or(0) + tokens); }
+        (self.emit)(json!({"type": "usage", "usd": session["usd"], "tokens": session["tokens"]}));
+        let failed = results.iter().all(|r| r.0["ok"] != json!(true));
+        (json!(results.into_iter().map(|r| r.0).collect::<Vec<_>>()).to_string(), failed)
+    }
+
+    /// One helper run: only its task, nothing stored as a chat.
+    fn help(&self, session: &mut Value, task: &str) -> Result<(), String> {
+        if let Some(m) = session["messages"].as_array_mut() { m.push(json!({"role": "user", "content": task})); }
+        let tools_list = offered(self.core, session);
+        self.turns(session, &tools_list)
+    }
+
     fn run_tool(&self, session: &mut Value, id: &str, name: &str, input: &Value) -> (String, bool) {
+        if name == "agent.delegate" || name == "agent_delegate" { return self.delegate(session, input); }
+        // the allow-list is enforced here too: a model can ask for a tool it was never offered
+        if let Some(p) = profile(session) { if name != "plan.update" && !super::agents::allows(&p.tools, name) { return (format!("Denied: the agent '{}' may not use {name}", p.name), true); } }
         if name == "plan.update" || name == "plan_update" {
             if let Err(e) = tools::validate(&json!({"type": "object", "required": ["steps"], "properties": {"steps": {"type": "array", "items": {"type": "object", "required": ["title", "status"]}}}}), input, "args") { return (e, true); }
             session["plan"] = input["steps"].clone();
@@ -213,6 +275,7 @@ impl Run<'_> {
         // the rules are fixed when a chat starts, so earlier turns stay consistent
         if session["rules"].is_null() { session["rules"] = json!(super::rules::digest(&self.core.db)); }
         if session["skills"].is_null() { session["skills"] = json!(super::skills::index(&self.core.db)); }
+        if session["helpers"].is_null() { session["helpers"] = json!(super::agents::index(&self.core.db)); }
         for n in removed { self.keep(session, json!({"kind": "notice", "text": n})); }
         let added = attach(session, files);
         for f in files { let _ = self.core.db.kv_set(&format!("attached:{f}"), "1"); }
@@ -223,7 +286,7 @@ impl Run<'_> {
         self.keep(session, json!({"kind": "user", "text": text.trim(), "files": added}));
         save(self.core, session);
         // the tool list is fixed when a chat starts: changing it later would invalidate the earlier turns
-        if !session["tools"].is_array() { session["tools"] = json!(tool_defs(self.core)); }
+        if !session["tools"].is_array() { session["tools"] = json!(offered(self.core, session)); }
         let tools_list = session["tools"].as_array().cloned().unwrap_or_default();
         let out = self.turns(session, &tools_list);
         if let Err(e) = &out { self.keep(session, json!({"kind": "error", "text": e})); }
@@ -232,8 +295,13 @@ impl Run<'_> {
     }
 
     fn turns(&self, session: &mut Value, tool_list: &[Value]) -> Result<(), String> {
-        let chat = session["id"].as_str().unwrap_or("").to_string();
-        for _ in 0..MAX_TURNS {
+        // helpers are billed to the chat that called them
+        let chat = session["parent"].as_str().or(session["id"].as_str()).unwrap_or("").to_string();
+        let (role, helper) = (profile(session), session["sub"] == json!(true));
+        let steps = role.as_ref().map(|p| p.max_steps as usize).unwrap_or(MAX_TURNS).min(MAX_TURNS);
+        let (mut last_call, mut repeats, mut refused) = (String::new(), 0u32, 0u32);
+        for _ in 0..steps {
+            if let Some(p) = &role { if session["usd"].as_f64().unwrap_or(0.0) >= p.max_usd { return Err(format!("the agent's spend limit (${:.2}) is used up", p.max_usd)); } }
             if self.stopped() { self.keep(session, json!({"kind": "notice", "text": "Stopped."})); return Ok(()); }
             let (p, spent) = (self.core.policy(), ledger::spent(&self.core.db, Some(&chat)));
             if spent.job >= p.caps.per_job_usd { return Err(format!("the per-job spend cap (${:.2}) is used up for this chat", p.caps.per_job_usd)); }
@@ -241,7 +309,11 @@ impl Run<'_> {
 
             let messages = session["messages"].as_array().cloned().unwrap_or_default();
             super::hooks::run(&self.core.db, "llm.pre_call", &mut json!({"model": self.model, "local": false}))?;
-            let body = request_body(&self.model, &self.effort, tool_list, &messages, session["rules"].as_str().unwrap_or(""), session["skills"].as_str().unwrap_or(""));
+            let mut body = request_body(&self.model, &self.effort, tool_list, &messages, session["rules"].as_str().unwrap_or(""), session["skills"].as_str().unwrap_or(""));
+            if let Some(p) = &role {
+                let base = body["system"].as_str().unwrap_or("").to_string();
+                body["system"] = json!(format!("{base}\n\nFor this conversation you act as the agent '{}'. {}{}", p.name, p.instructions, if helper { " You are helping another agent: do only the task given, do not ask questions, and end with a short, complete result." } else { "" }));
+            }
             (self.emit)(json!({"type": "turn_start"}));
             let started = Instant::now();
             let mut turn = Turn::default();
@@ -289,14 +361,21 @@ impl Run<'_> {
                 let t0 = Instant::now();
                 let (out, failed) = if self.stopped() { ("stopped by the user".into(), true) }
                     else if stop == "max_tokens" || turn.bad_input.contains(&i) { ("INVALID_JSON: the tool input was incomplete; send the call again".into(), true) }
-                    else { self.run_tool(session, &id, &name, &b["input"]) };
+                    else {
+                        let this = format!("{name} {}", b["input"]);
+                        if this == last_call { repeats += 1; } else { last_call = this; repeats = 1; }
+                        // waiting for a film is meant to be repeated
+                        if repeats >= REPEAT_LIMIT && name != "film.wait" { refused += 1; ("LOOP: this exact call was already made twice in a row. Change the approach or tell the user what is blocking you.".into(), true) }
+                        else { self.run_tool(session, &id, &name, &b["input"]) }
+                    };
                 if name != "plan.update" { self.keep(session, json!({"kind": "tool", "id": id, "name": name, "input": b["input"], "output": out, "ok": !failed, "ms": t0.elapsed().as_millis() as u64})); }
                 results.push(json!({"type": "tool_result", "tool_use_id": id, "content": out, "is_error": failed}));
             }
             if let Some(m) = session["messages"].as_array_mut() { m.push(json!({"role": "user", "content": results})); }
-            save(self.core, session);
+            if !helper { save(self.core, session); }
+            if refused >= 3 { return Err("stopped: the agent kept repeating the same call".into()); }
         }
-        Err(format!("stopped after {MAX_TURNS} steps; ask to continue"))
+        Err(format!("stopped after {steps} steps; ask to continue"))
     }
 }
 
@@ -433,6 +512,55 @@ mod tests {
         let sent = h.join().unwrap().remove(0);
         assert!(!sent.to_string().contains(&key) && !s.to_string().contains(&key), "never sent, never stored");
         assert!(sent["system"].as_str().unwrap().contains("Write captions in Arabic") && sent["system"].as_str().unwrap().contains("- youtube-package:"));
+    }
+
+    #[test]
+    fn a_helper_gets_only_its_task_and_tools_and_returns_a_short_result() {
+        let c = core(Mode::Autonomous);
+        crate::ai::registry::sync_builtins(&c.db, &[]).unwrap();
+        c.tools.register(Tool::new("rule.list", "Rules.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(json!([]))));
+        let delegate = { let mut v = vec![start()]; v.extend(block(0, json!({"type": "tool_use", "id": "tu_d", "name": "agent_delegate", "input": {}}), vec![json!({"type": "input_json_delta", "partial_json": "{\"jobs\":[{\"agent\":\"script-writer\",\"task\":\"Write two shots about rain\"}]}"})])); v.extend(end_of("tool_use")); v };
+        // the helper first tries a tool outside its list, then answers
+        let (url, h) = mock(vec![delegate, tool_turn("note__write", ["{\"t\":", "\"x\"}"]), text_turn("Shot 1: rain."), text_turn("Here is the script.")]);
+        let (s, out) = run_with(&c, &url, Arc::default(), &|_| {});
+        out.unwrap();
+        let reqs = h.join().unwrap();
+        assert!(reqs[0]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "agent_delegate"));
+        let sub = &reqs[1];
+        assert_eq!(sub["model"], "claude-sonnet-5-5");
+        assert_eq!(sub["messages"], json!([{"role": "user", "content": "Write two shots about rain"}]), "context isolation");
+        let names: Vec<&str> = sub["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["rule__list"], "no other tools, no plan, no delegation");
+        assert!(sub["system"].as_str().unwrap().contains("agent 'script-writer'"));
+        assert!(reqs[2]["messages"][2]["content"][0]["content"].as_str().unwrap().contains("may not use note.write"));
+        let back = reqs[3]["messages"][2]["content"][0]["content"].as_str().unwrap();
+        assert!(back.contains("Shot 1: rain.") && !back.contains("I should echo"), "{back}");
+        assert_eq!(kinds(&s), ["user", "tool", "assistant"], "the helper's conversation stays out of the chat");
+        assert_eq!(sessions(&c).len(), 1);
+        assert_eq!(s["tokens"], 480);
+    }
+
+    #[test]
+    fn repeating_the_same_call_is_refused_and_ends_the_run() {
+        let c = core(Mode::Autonomous);
+        let same = || tool_turn("note__write", ["{\"t\":", "\"x\"}"]);
+        let (url, h) = mock(vec![same(), same(), same(), same(), same()]);
+        let (s, out) = run_with(&c, &url, Arc::default(), &|_| {});
+        assert!(out.unwrap_err().contains("repeating"));
+        let ran = s["timeline"].as_array().unwrap().iter().filter(|x| x["kind"] == "tool" && x["ok"] == true).count();
+        assert_eq!(ran, 2);
+        let _ = h.join();
+    }
+
+    #[test]
+    fn a_switched_off_helper_cannot_be_called() {
+        let c = core(Mode::Autonomous);
+        crate::ai::registry::sync_builtins(&c.db, &[crate::ai::registry::Manifest { id: "agent.script-writer".into(), kind: "agent".into(), version: "1.0.0".into(), scope: "builtin".into(), description: "w".into(), ..Default::default() }]).unwrap();
+        crate::ai::agents::set_enabled(&c.db, "script-writer", false).unwrap();
+        let llm = ClaudeLlm::with_key("http://127.0.0.1:1", "claude-test", "k");
+        let r = Run { core: &c, llm: &llm, model: "claude-opus-5-5".into(), effort: "low".into(), cancel: Arc::default(), emit: &|_| {}, approval_timeout: Duration::from_secs(1) };
+        let (msg, failed) = r.delegate(&mut new_session(), &json!({"jobs": [{"agent": "script-writer", "task": "x"}]}));
+        assert!(failed && msg.contains("switched off"), "{msg}");
     }
 
     #[test]

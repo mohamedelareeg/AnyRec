@@ -91,5 +91,6 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | Agent Skills (format, 13 built-ins, quarantine, load on demand) | IMPLEMENTED+VERIFIED (no live model; no scripts) | `ai::skills::tests`, `scripts/t_skills.js` |
 | Outside MCP servers (stdio and HTTP) with per-tool allow and pinning | IMPLEMENTED+VERIFIED against a test server only; no sandbox or OAuth | `ai::mcp_host::tests`, `ai_mcp::tests`, `scripts/t_mcp.js` |
 | MCP server: revision 2026-07-28, resources, prompts | IMPLEMENTED+VERIFIED at protocol level; no third-party client | `ai::mcp::tests` |
+| Agent profiles, parallel helpers, loop guard | IMPLEMENTED-UNVERIFIED against a live model (mock tests; screen checked) | `ai::agents::tests`, `ai::agent::tests`, `scripts/t_agents.js` |
 
 The full feature checklist of the agent-platform prompt is in [COVERAGE.md](COVERAGE.md).

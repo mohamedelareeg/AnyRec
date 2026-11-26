@@ -99,8 +99,8 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | Agent Skills | IMPLEMENTED+VERIFIED | SKILL.md, progressive disclosure, 13 built-ins, folder import/export, scan, agent proposals; no scripts, zip/git import or workspace/project scopes; not tried with a live model |
 | layered rules and AGENTS.md | IMPLEMENTED+VERIFIED | agent guidance and publishing checks; no natural-language editor card or per-turn selection |
 | hooks | IMPLEMENTED+VERIFIED | five built-in code hooks on four events; no webhook, judge or human hooks, no time limits |
-| agent manifests | IMPLEMENTED-UNVERIFIED | one built-in manifest |
-| subagents, handoffs, loop guards, agent builder | PLANNED | step limit only |
+| agent manifests | IMPLEMENTED+VERIFIED | profiles with tools and limits; no output schema or memory scope; no live model |
+| subagents, handoffs, loop guards, agent builder | IMPLEMENTED-UNVERIFIED | parallel helpers, repeat guard, drafts by the agent; tested with a mock model only; no question escalation or re-planning |
 | A2A | PLANNED |  |
 | plugins (bundles) | PLANNED | legacy script plugins only |
 | Capabilities hub | PLANNED | Settings list only |

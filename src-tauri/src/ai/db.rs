@@ -57,6 +57,8 @@ const MIGRATIONS: &[&str] = &[
     super::rules::MIGRATION,
     // v6: outside MCP servers
     super::mcp_host::MIGRATION,
+    // v7: agent profiles
+    super::agents::MIGRATION,
 ];
 
 impl Db {
