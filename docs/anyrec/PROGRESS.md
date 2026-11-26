@@ -3,6 +3,13 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## All model providers (26 Nov 2026)
+- `ai/llm.rs`: Anthropic, OpenAI, Google Gemini (compatible endpoint), OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Ollama, LM Studio and custom OpenAI-compatible providers. The agent, helpers, film writing and `llm.complete` use any of them. Settings > AI models.
+- Adapts to the service: drops or renames a rejected setting, retries rate limits, estimates tokens when none are reported. Keys are per provider and bound to its address. Loopback providers count as free.
+- Verified: unit tests against mock servers and `scripts/t_models.js` 13/13 in a packaged debug build against a stand-in server. **No real provider or model has been called.**
+- Not done: images or audio sent to models, per-model capability detection (context size, tool support is a per-provider switch), native Gemini API, prompt caching outside Anthropic.
+- Still to come from the same request: stronger system prompt and file tools, fuller MCP, rules editor, AI Studio workspace.
+
 ## Agent platform slice 10: world model and governance (26 Nov 2026)
 - `ai/world.rs`: a snapshot built from the database (what needs you, work, films, risks, unavailable capabilities, spend, publishing, projects). Tool `world.query`; a short digest is added to a chat message when it changed (earlier turns are not rewritten).
 - `ai/governance.rs`: list of agent-proposed changes with state and switch-off, "ran without a click" activity, one pause switch for automations, task runner and publishing scheduler. A test fails if any agent tool looks like it controls permissions, approvals, hooks, budgets or audit.

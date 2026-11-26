@@ -65,7 +65,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out.extend(ai::skills::builtin_manifests());
     out.extend(ai::agents::builtins().into_iter().map(|p| builtin(format!("agent.{}", p.name), "agent", p.description.clone(), &[p.name.as_str()], &["anthropic"], &[], "spend")));
     out.push(builtin("mcp.anyrec".into(), "mcp_server", "Offers AnyRec tools to outside agents over standard input and output.".into(), &["mcp", "external agent", "integration"], &[], &[], "read"));
-    for (id, what, need, words) in [("anthropic", "Claude language model for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
+    for (id, what, need, words) in [("anthropic", "The default language model, used for scripts and the agent.", "anthropic", "llm claude model"), ("image", "Hosted image generation service you connect.", "image", "pictures images generate"), ("windows-voice", "Offline narration using the voices installed in Windows.", "tts", "voice narration speech tts"), ("ffmpeg", "Video and audio processing engine.", "ffmpeg", "render encode ffmpeg")] {
         out.push(builtin(format!("provider.{id}"), "provider", what.into(), &words.split(' ').collect::<Vec<_>>(), &[need], &[], "read"));
     }
     out
@@ -181,7 +181,7 @@ pub fn register_agent_tools(core: &Core) {
 fn tool_names(core: &Core) -> Vec<String> { core.tools.describe().iter().filter_map(|t| t["name"].as_str().map(String::from)).collect() }
 
 #[tauri::command]
-pub fn agent_profiles() -> Value { let c = ai::core(); json!({"agents": ai::agents::list(&c.db), "tools": tool_names(c), "models": ai::agent::MODELS}) }
+pub fn agent_profiles() -> Value { let c = ai::core(); json!({"agents": ai::agents::list(&c.db), "tools": tool_names(c), "models": ai::llm::ANTHROPIC_MODELS}) }
 #[tauri::command]
 pub fn agent_profile_add(profile: ai::agents::Profile) -> Result<(), String> { let c = ai::core(); ai::agents::add(&c.db, "user", profile, &tool_names(c)) }
 #[tauri::command]
@@ -234,7 +234,8 @@ pub fn snapshot() -> Env {
     let p = Providers::detect();
     let mut e = Env::default();
     let mut add = |name: &str, on: bool| if on { e.providers.insert(name.to_string()); };
-    add("anthropic", secrets::exists("anthropic") || std::env::var("ANTHROPIC_API_KEY").is_ok());
+    // "anthropic" is the historic name of the language-model capability: it means the default model can be used
+    add("anthropic", p.llm.is_some());
     add("image", p.image.is_some());
     add("video", p.video.is_some());
     add("music", p.music.is_some());

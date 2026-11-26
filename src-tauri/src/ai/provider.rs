@@ -30,7 +30,8 @@ pub trait Llm: Send + Sync {
 pub struct Price { pub input_per_mtok: f64, pub output_per_mtok: f64 }
 
 pub fn price_for(db: &Db, model: &str) -> Option<Price> {
-    let v: Value = serde_json::from_str(&db.kv_get(&format!("price:anthropic:{model}")).or_else(|| db.kv_get("price:anthropic:*"))?).ok()?;
+    let (p, m) = super::llm::split(db, model);
+    let v: Value = serde_json::from_str(&db.kv_get(&format!("price:{p}:{m}")).or_else(|| db.kv_get(&format!("price:{p}:*")))?).ok()?;
     Some(Price { input_per_mtok: v["in"].as_f64()?, output_per_mtok: v["out"].as_f64()? })
 }
 
@@ -62,7 +63,6 @@ impl Llm for ClaudeLlm {
         let model = req.model.clone().unwrap_or_else(|| self.default_model.clone());
         let mut body = json!({ "model": model, "max_tokens": req.max_tokens.max(1), "messages": req.messages });
         if let Some(s) = &req.system { body["system"] = json!(s); }
-        if let Some(t) = req.temperature { body["temperature"] = json!(t); }
         let resp = ureq::post(&format!("{}/v1/messages", self.base_url))
             .set("x-api-key", key.expose())
             .set("anthropic-version", "2023-06-01")
@@ -115,7 +115,7 @@ pub fn complete_and_bill(db: &Db, llm: &dyn Llm, run_id: Option<&str>, req: &Llm
     super::hooks::run(db, "llm.pre_call", &mut json!({"model": asked, "local": d.local})).map_err(|msg| ProviderError { msg, retryable: false, status: None })?;
     let r = llm.complete(req)?;
     // if another model answered and it has no price, bill it at the price of the model that was asked for
-    let usd = price_for(db, &r.model).or_else(|| price_for(db, &asked)).map(|p| (r.input_tokens as f64 * p.input_per_mtok + r.output_tokens as f64 * p.output_per_mtok) / 1_000_000.0).unwrap_or(0.0);
+    let usd = if d.local { None } else { price_for(db, &super::llm::join(&d.id, &r.model)).or_else(|| price_for(db, &asked)) }.map(|p| (r.input_tokens as f64 * p.input_per_mtok + r.output_tokens as f64 * p.output_per_mtok) / 1_000_000.0).unwrap_or(0.0);
     let _ = ledger::record(db, run_id, &llm.descriptor().id, &r.model, "llm", &json!({"input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "priced": usd > 0.0}), usd);
     Ok((r, usd))
 }

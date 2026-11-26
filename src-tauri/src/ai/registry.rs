@@ -172,7 +172,7 @@ pub fn blocked(db: &Db, id: &str) -> Option<String> { row(db, id).filter(|r| r.2
 
 fn fix_for(provider: &str) -> &'static str {
     match provider {
-        "anthropic" => "Add your Anthropic key in Settings > AI control.",
+        "anthropic" => "Connect a model in Settings > AI models.",
         "image" => "Connect an image service in Settings > AI films.",
         "tts" => "Install a Windows voice, or connect a voice service in Settings > AI films.",
         "ffmpeg" => "Place ffmpeg.exe next to AnyRec or install FFmpeg.",

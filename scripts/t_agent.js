@@ -4,7 +4,7 @@ const inv = window.__TAURI__.core.invoke;
 const q = (s) => document.querySelector(s), qa = (s) => [...document.querySelectorAll(s)];
 const log = []; const ok = (n, v, x = "") => log.push((v ? "PASS " : "FAIL ") + n + (x ? " :: " + x : ""));
 const info = await inv("agent_info");
-ok("three models offered", info.models.length === 3);
+ok("models offered", info.models.filter((m) => m.provider === "anthropic").length >= 1);
 location.hash = "#/record"; await sleep(300); sessionStorage.removeItem("agentChat"); location.hash = "#/agent"; for (let i = 0; i < 40 && !q("#agModel option"); i++) await sleep(200); await sleep(800);
 ok("AI Studio is in the menu", !!q('[data-go="agent"]'));
 ok("empty state with suggestions", qa("[data-idea]").length === 3);
@@ -13,8 +13,8 @@ ok("a suggestion fills the prompt box", q("#agInput").value.length > 10);
 ok("icons render on buttons", !!q("#agSend svg path, #agSend svg rect, #agSend svg circle") && !!q("#agAttach svg path"));
 ok("composer controls present", ["#agAttach", "#agMode", "#agModel", "#agEffort", "#agSend"].every((s) => q(s)));
 if (!info.connected) {
-  ok("without a key, send is disabled and explained", q("#agSend").disabled && /API key/.test(q("#agBanner").innerText));
-  let e = null; try { await inv("agent_send", { id: null, text: "hello", files: [], model: info.models[0], effort: "medium" }); } catch (x) { e = String(x); }
+  ok("without a key, send is disabled and explained", q("#agSend").disabled && /Connect a model/.test(q("#agBanner").innerText));
+  let e = null; try { await inv("agent_send", { id: null, text: "hello", files: [], model: info.models[0].ref, effort: "medium" }); } catch (x) { e = String(x); }
   ok("the backend refuses too", !!e && /API key/.test(e), e);
   ok("no chat was created", (await inv("agent_sessions")).length === q("#agList").children.length);
 }

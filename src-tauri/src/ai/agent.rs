@@ -2,11 +2,10 @@
 //! Every tool goes through `tools::call`, so the autonomy mode, approvals, spend caps, emergency stop and audit apply unchanged.
 //! The history is append-only and assistant content is replayed exactly as received (thinking blocks are tied to it).
 //! STATUS: tested against a local mock server that speaks the streaming protocol; not yet run against the live API.
-use super::{db::{new_id, now}, ledger, perm, provider::{self, ClaudeLlm}, tools::{self, CallResult}, Core};
+use super::{db::{new_id, now}, ledger, llm::{self, Chat}, perm, provider, tools::{self, CallResult}, Core};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 
-pub const MODELS: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 const MAX_TURNS: usize = 24;
 const MAX_HELPERS: usize = 3;
 /// The same call with the same input this many times in a row is refused.
@@ -172,7 +171,7 @@ pub fn resolve_attachments(session: &Value, tool: &str, args: &Value) -> Result<
 
 pub struct Run<'a> {
     pub core: &'a Core,
-    pub llm: &'a ClaudeLlm,
+    pub llm: &'a dyn Chat,
     pub model: String,
     pub effort: String,
     pub cancel: Arc<AtomicBool>,
@@ -216,7 +215,9 @@ impl Run<'_> {
             let handles: Vec<_> = ready.iter().map(|(p, task)| { let (chat, shared) = (chat.clone(), shared.clone()); scope.spawn(move || {
                 (self.emit)(json!({"type": "helper", "agent": p.name, "status": "working"}));
                 let forward = |e: Value| if e["type"] == "approval" || e["type"] == "approval_done" { (self.emit)(e) };
-                let sub = Run { core: self.core, llm: self.llm, model: p.model.clone(), effort: p.effort.clone(), cancel: self.cancel.clone(), emit: &forward, approval_timeout: self.approval_timeout };
+                // a profile's own model belongs to Anthropic; with another provider the helper uses the chat's model
+                let model = if self.llm.provider_id() == "anthropic" { p.model.clone() } else { self.model.clone() };
+                let sub = Run { core: self.core, llm: self.llm, model, effort: p.effort.clone(), cancel: self.cancel.clone(), emit: &forward, approval_timeout: self.approval_timeout };
                 let mut s = new_session();
                 s["sub"] = json!(true); s["parent"] = json!(chat); s["profile"] = super::agents::snapshot(p); s["rules"] = shared.0; s["skills"] = shared.1;
                 let outcome = sub.help(&mut s, task);
@@ -314,8 +315,11 @@ impl Run<'_> {
             if spent.day >= p.caps.per_day_usd || spent.month >= p.caps.per_month_usd { return Err("the daily or monthly spend cap is used up".into()); }
 
             let messages = session["messages"].as_array().cloned().unwrap_or_default();
-            super::hooks::run(&self.core.db, "llm.pre_call", &mut json!({"model": self.model, "local": false}))?;
-            let mut body = request_body(&self.model, &self.effort, tool_list, &messages, session["rules"].as_str().unwrap_or(""), session["skills"].as_str().unwrap_or(""));
+            let provider_id = self.llm.provider_id();
+            let full = llm::join(&provider_id, &self.model);
+            super::hooks::run(&self.core.db, "llm.pre_call", &mut json!({"model": full, "local": self.llm.local()}))?;
+            let offered: &[Value] = if self.llm.tools() { tool_list } else { &[] };
+            let mut body = request_body(&self.model, &self.effort, offered, &messages, session["rules"].as_str().unwrap_or(""), session["skills"].as_str().unwrap_or(""));
             if let Some(p) = &role {
                 let base = body["system"].as_str().unwrap_or("").to_string();
                 body["system"] = json!(format!("{base}\n\nFor this conversation you act as the agent '{}'. {}{}", p.name, p.instructions, if helper { " You are helping another agent: do only the task given, do not ask questions, and end with a short, complete result." } else { "" }));
@@ -323,12 +327,12 @@ impl Run<'_> {
             (self.emit)(json!({"type": "turn_start"}));
             let started = Instant::now();
             let mut turn = Turn::default();
-            let res = self.llm.stream(&body, &mut |ev| { turn.apply(&ev, &mut |u| (self.emit)(u)); !self.stopped() });
+            let res = self.llm.stream_chat(&body, &mut |ev| { turn.apply(&ev, &mut |u| (self.emit)(u)); !self.stopped() });
             // tokens are billed even when the turn is cut short
             if turn.input_tokens > 0 {
                 let model = if turn.model.is_empty() { self.model.clone() } else { turn.model.clone() };
-                let usd = provider::price_for(&self.core.db, &model).map(|pr| (turn.input_tokens as f64 * pr.input_per_mtok + turn.output_tokens as f64 * pr.output_per_mtok) / 1e6).unwrap_or(0.0);
-                let _ = ledger::record(&self.core.db, Some(&chat), "anthropic", &model, "llm", &json!({"input_tokens": turn.input_tokens, "output_tokens": turn.output_tokens, "priced": usd > 0.0}), usd);
+                let usd = if self.llm.local() { None } else { provider::price_for(&self.core.db, &llm::join(&provider_id, &model)).or_else(|| provider::price_for(&self.core.db, &full)) }.map(|pr| (turn.input_tokens as f64 * pr.input_per_mtok + turn.output_tokens as f64 * pr.output_per_mtok) / 1e6).unwrap_or(0.0);
+                let _ = ledger::record(&self.core.db, Some(&chat), &provider_id, &model, "llm", &json!({"input_tokens": turn.input_tokens, "output_tokens": turn.output_tokens, "priced": usd > 0.0}), usd);
                 session["usd"] = json!(session["usd"].as_f64().unwrap_or(0.0) + usd);
                 session["tokens"] = json!(session["tokens"].as_u64().unwrap_or(0) + turn.input_tokens + turn.output_tokens);
                 (self.emit)(json!({"type": "usage", "usd": session["usd"], "tokens": session["tokens"]}));
@@ -388,6 +392,7 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::provider::ClaudeLlm;
     use crate::ai::{perm::{Mode, SideEffect}, tools::Tool};
     use std::io::{Read, Write};
     use std::net::TcpListener;

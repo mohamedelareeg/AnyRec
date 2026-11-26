@@ -1,6 +1,6 @@
 //! Capability interfaces beyond the LLM (ADR-0004). A capability with no configured provider returns an explicit
 //! `CapabilityUnavailable` error - never placeholder media.
-use super::provider::{ClaudeLlm, Llm, ProviderError};
+use super::provider::{Llm, ProviderError};
 use std::sync::Arc;
 
 pub fn unavailable(cap: &str, hint: &str) -> ProviderError {
@@ -40,8 +40,8 @@ impl Providers {
     pub fn detect_with(db: &super::db::Db) -> Providers {
         use super::{hosted::Hosted, router};
         use std::time::Duration;
-        let llm = ClaudeLlm::new("claude-sonnet-5-5");
-        let mut p = Providers { llm: if llm.health().is_ok() { Some(Arc::new(llm)) } else { None }, ..Default::default() };
+        let llm = super::llm::Simple::new(db, &super::llm::default_ref(db)).ok().map(|l| Arc::new(l) as Arc<dyn Llm>);
+        let mut p = Providers { llm, ..Default::default() };
         if let Some(h) = Hosted::from_store(db, "image") { p.image = Some(Arc::new(router::ImageChain::new(vec![Arc::new(h)], 3, Duration::from_secs(60)))); }
         // narration: a configured hosted voice first (it may speak more languages), the offline Windows voices as the fallback
         let mut tts: Vec<Arc<dyn Tts>> = vec![];
@@ -50,7 +50,7 @@ impl Providers {
         p.tts = Some(Arc::new(router::TtsChain::new(tts, 3, Duration::from_secs(60))));
         p
     }
-    pub fn llm(&self) -> Result<&Arc<dyn Llm>, ProviderError> { self.llm.as_ref().ok_or_else(|| unavailable("language-model", "Add an Anthropic API key in Settings > AI control.")) }
+    pub fn llm(&self) -> Result<&Arc<dyn Llm>, ProviderError> { self.llm.as_ref().ok_or_else(|| unavailable("language-model", "Connect a model in Settings > AI models.")) }
     pub fn image(&self) -> Result<&Arc<dyn ImageGen>, ProviderError> { self.image.as_ref().ok_or_else(|| unavailable("image", "No image generator is connected yet (needs a hosted provider or a local worker).")) }
     pub fn video(&self) -> Result<&Arc<dyn VideoGen>, ProviderError> { self.video.as_ref().ok_or_else(|| unavailable("video", "No video generator is connected yet (needs a hosted provider or a local worker).")) }
     pub fn tts(&self) -> Result<&Arc<dyn Tts>, ProviderError> { self.tts.as_ref().ok_or_else(|| unavailable("text-to-speech", "Windows speech synthesis was not found.")) }

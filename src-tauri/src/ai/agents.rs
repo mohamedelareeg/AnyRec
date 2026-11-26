@@ -46,7 +46,7 @@ pub fn validate(p: &Profile, known: &[String]) -> Result<(), String> {
     if p.description.trim().is_empty() || p.description.split_whitespace().count() > 30 { return Err("describe the agent in 1 to 30 words".into()); }
     if p.instructions.trim().is_empty() || p.instructions.chars().count() > 4000 { return Err("instructions are 1 to 4000 characters".into()); }
     if let Some(bad) = super::skills::scan(&p.instructions).or_else(|| super::skills::scan(&p.description)) { return Err(format!("the instructions contain \"{bad}\"")); }
-    if !super::agent::MODELS.contains(&p.model.as_str()) { return Err("unknown model".into()); }
+    if !super::llm::ANTHROPIC_MODELS.contains(&p.model.as_str()) { return Err("unknown model".into()); }
     if !["low", "medium", "high"].contains(&p.effort.as_str()) { return Err("unknown effort".into()); }
     if p.tools.is_empty() || p.tools.len() > 40 { return Err("give 1 to 40 tools".into()); }
     for t in &p.tools {

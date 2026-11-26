@@ -43,7 +43,7 @@ pub fn run(db: &Db, event: &str, payload: &mut Value) -> Result<Vec<String>, Str
 fn cost_guard(db: &Db, p: &mut Value) -> Result<Option<String>, String> {
     if p["local"] == json!(true) { return Ok(None); }
     let model = p["model"].as_str().unwrap_or("");
-    if provider::price_for(db, model).is_some_and(|x| x.input_per_mtok > 0.0 && x.output_per_mtok > 0.0) { Ok(None) } else { Err(format!("no price is set for {model}, so spend caps could not protect you. Enter the price in Settings > AI control.")) }
+    if provider::price_for(db, model).is_some_and(|x| x.input_per_mtok > 0.0 && x.output_per_mtok > 0.0) { Ok(None) } else { Err(format!("no price is set for {model}, so spend caps could not protect you. Enter the price in Settings > AI models.")) }
 }
 
 const SECRET_PREFIXES: [(&str, usize); 6] = [("sk-ant-", 20), ("sk-", 32), ("AKIA", 20), ("ghp_", 36), ("github_pat_", 40), ("xoxb-", 24)];

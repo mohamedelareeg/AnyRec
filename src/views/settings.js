@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["packs", "Plugin packs", "layers"], ["auto2", "Autonomy", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["models", "AI models", "layers"], ["autos", "Automations", "check"], ["notify", "Notifications", "info"], ["packs", "Plugin packs", "layers"], ["auto2", "Autonomy", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -156,6 +156,7 @@ export async function renderSettings(el) {
     notify: () => `<h2>Notifications</h2><p class="sd">Approvals, failures and finished work appear under the bell. Windows alerts and a webhook are off until you choose them. A webhook message says what happened, never the title or file name.</p><div id="notifybox"><div class="mut">Loading…</div></div>`,
     packs: () => `<h2>Plugin packs</h2><p class="sd">A pack adds skills, rules, agents and automations together, and contains no code. You see what it adds before installing. Everything arrives switched off, and removing a pack removes all of it.</p><div id="packsbox"><div class="mut">Loading…</div></div>`,
     auto2: () => `<h2>Autonomy</h2><p class="sd">What is happening, what is waiting for you, what ran without a click, and what the agent has proposed to change. All of it comes from AnyRec's own records.</p><div id="autonomybox"><div class="mut">Loading…</div></div>`,
+    models: () => `<h2>AI models</h2><p class="sd">Connect any provider, or a model running on this PC. Keys are kept in the Windows Credential Manager and sent only to their own provider. Enter each paid model's price so spend caps work.</p><div id="modelsbox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div id="hub" class="hub"></div>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
@@ -204,6 +205,7 @@ export async function renderSettings(el) {
     if (sec === "autos" && !q) renderAutos();
     if (sec === "notify" && !q) renderNotify();
     if (sec === "packs" && !q) renderPacks();
+    if (sec === "models" && !q) renderModels();
     if (sec === "auto2" && !q) renderAutonomy();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
@@ -454,6 +456,40 @@ export async function renderSettings(el) {
     $('[data-t="apause"]', box).onclick = () => run(() => api.autonomyPause(!d.today.paused));
     $$("[data-undo]", box).forEach((b) => (b.onclick = () => run(() => api.autonomyUndo(b.dataset.kind, b.dataset.undo))));
   }
+  let openProvider = "anthropic", offeredModels = {};
+  async function renderModels() {
+    const d = await api.llmProviders(); const box = $("#modelsbox", el); if (!box) return;
+    const all = d.providers.flatMap((p) => p.models.map((m) => (p.id === "anthropic" ? m.name : `${p.id}/${m.name}`)));
+    const cur = d.providers.find((p) => p.id === openProvider) ?? d.providers[0];
+    const num = (v) => (v == null ? "" : v);
+    box.innerHTML = `
+      ${row("Default model", "Used for film scripts and the model tool", `<select class="in" id="mdef" dir="ltr">${all.map((r) => `<option ${r === d.default ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>`)}
+      <div class="provs">${d.providers.map((p) => `<button class="prov ${p.id === cur.id ? "on" : ""}" data-p="${esc(p.id)}"><b>${esc(p.name)}</b><small>${p.local ? "on this PC" : p.hasKey ? "key stored" : "no key"} · ${p.models.length} models</small></button>`).join("")}</div>
+      <div class="sg">${esc(cur.name)}</div>
+      <p class="mut" dir="ltr">${esc(cur.baseUrl)}</p>
+      ${row(cur.local ? "API key (usually not needed)" : "API key", cur.hasKey ? "A key is stored" : "Not set", `<input class="in" type="password" id="mkey" placeholder="${cur.hasKey ? "•••••••• (stored)" : "key"}" style="width:230px"><button class="btn sm" id="mkeysave">Save</button>`)}
+      ${row("Can use tools", "Switch off for models that cannot call tools. They can then only chat.", `<input type="checkbox" id="mtools" ${cur.tools ? "checked" : ""}>`)}
+      ${cur.local ? '<p class="mut">Models at this address are treated as free. If it forwards to a paid service, spend caps will not see the cost.</p>' : ""}
+      <table class="ntable"><tr><th>Model</th><th>Input $ / million</th><th>Output $ / million</th><th></th></tr>${cur.models.map((m) => `<tr data-m="${esc(m.name)}"><td dir="ltr">${esc(m.name)}</td><td><input class="in" type="number" step="0.01" min="0" data-in value="${num(m.in)}" style="width:100px" ${cur.local ? "disabled" : ""}></td><td><input class="in" type="number" step="0.01" min="0" data-out value="${num(m.out)}" style="width:100px" ${cur.local ? "disabled" : ""}></td><td>${cur.local ? "" : '<button class="btn sm" data-price>Save price</button>'} <button class="btn sm" data-del>Remove</button></td></tr>`).join("")}</table>
+      <div class="row gap wrap" style="margin-top:8px"><input class="in" id="mnew" dir="ltr" list="mlist" placeholder="model name" style="width:300px"><datalist id="mlist">${(offeredModels[cur.id] ?? []).map((m) => `<option value="${esc(m)}">`).join("")}</datalist><button class="btn sm pri" id="madd">Add model</button><button class="btn sm" id="mfetch">Get the model list</button>${cur.builtin ? "" : '<button class="btn sm" id="mrm">Remove provider</button>'}</div>
+      <div class="sg">Add another provider (OpenAI-compatible)</div>
+      <div class="row gap wrap"><input class="in" id="cid" dir="ltr" placeholder="short-name" style="width:130px"><input class="in" id="cname" placeholder="Name" style="width:160px"><input class="in" id="curl" dir="ltr" placeholder="https://…/v1" style="width:280px"><button class="btn sm" id="cadd">Add</button></div>`;
+    const run = async (f, done) => { try { await f(); if (done) toast(done, "ok"); } catch (e) { toast(String(e), "err"); } renderModels(); };
+    const names = cur.models.map((m) => m.name);
+    $("#mdef", box).onchange = (e) => run(() => api.llmSetDefault(e.target.value), "Saved");
+    $$("[data-p]", box).forEach((b) => (b.onclick = () => { openProvider = b.dataset.p; renderModels(); }));
+    $("#mkeysave", box).onclick = () => run(() => api.llmSetKey(cur.id, $("#mkey", box).value), "Saved");
+    $("#mtools", box).onchange = (e) => run(() => api.llmSaveProvider(cur.id, cur.name, cur.builtin ? "" : cur.baseUrl, e.target.checked));
+    $("#madd", box).onclick = () => { const v = $("#mnew", box).value.trim(); if (v) run(() => api.llmSetModels(cur.id, [...names, v])); };
+    $("#mfetch", box).onclick = () => run(async () => { offeredModels[cur.id] = await api.llmFetchModels(cur.id); toast(`${offeredModels[cur.id].length} models found. Type in the box to choose.`, "ok"); });
+    $("#mrm", box)?.addEventListener("click", async () => { if (await confirmDialog("Remove provider?", `${cur.name} and its stored key will be removed.`, "Remove")) run(() => api.llmRemoveProvider(cur.id)); });
+    $$("[data-m]", box).forEach((r) => {
+      const m = r.dataset.m, full = cur.id === "anthropic" ? m : `${cur.id}/${m}`;
+      r.querySelector("[data-del]").onclick = () => run(() => api.llmSetModels(cur.id, names.filter((x) => x !== m)));
+      r.querySelector("[data-price]")?.addEventListener("click", () => { const a = +r.querySelector("[data-in]").value, b = +r.querySelector("[data-out]").value; if (!(a > 0 && b > 0)) return toast("Enter both prices", "err"); run(() => api.aiSetPrice(full, a, b), "Saved"); });
+    });
+    $("#cadd", box).onclick = () => run(async () => { await api.llmSaveProvider($("#cid", box).value.trim(), $("#cname", box).value.trim(), $("#curl", box).value.trim(), true); openProvider = $("#cid", box).value.trim(); });
+  }
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const describe = (t) => t.kind === "daily" ? `Every day at ${t.at}` : t.kind === "weekly" ? `Every ${t.days.map((d) => DAYS[d]).join(", ")} at ${t.at}` : t.kind === "every" ? `Every ${t.minutes} minutes` : t.kind === "event" ? `When: ${t.event}` : "Manual";
   async function renderAutos() {
@@ -612,7 +648,7 @@ export async function renderSettings(el) {
   }
   async function renderAi() {
     const box = $("#aicore", el); if (!box) return;
-    const [st, tools, audit, cost, info3] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8), api.agentInfo()]);
+    const [st, tools, audit, cost] = await Promise.all([api.aiStatus(), api.aiTools(), api.aiAudit(12), api.aiCost(8)]);
     const p = st.policy, modes = [["assistant", "Assistant", "read-only: it recommends, never acts"], ["approval", "Approval", "prepares actions and asks before each one"], ["supervised", "Supervised", "runs pre-approved categories, asks for the rest"], ["autonomous", "Autonomous", "runs authorised workflows within limits"]];
     const when = (t) => new Date(t * 1000).toLocaleString();
     box.innerHTML = `
@@ -623,9 +659,8 @@ export async function renderSettings(el) {
       ${row("Per job", "", `<input class="in" type="number" min="0" step="0.5" data-cap="per_job_usd" value="${p.caps.per_job_usd}" style="width:110px">`)}
       ${row("Per day", `Spent today: $${st.spent.day.toFixed(2)}`, `<input class="in" type="number" min="0" step="1" data-cap="per_day_usd" value="${p.caps.per_day_usd}" style="width:110px">`)}
       ${row("Per month", `Spent this month: $${st.spent.month.toFixed(2)}`, `<input class="in" type="number" min="0" step="5" data-cap="per_month_usd" value="${p.caps.per_month_usd}" style="width:110px">`)}
-      <div class="sg">Language model (Anthropic)</div>
-      ${row("API key", st.anthropicKey ? "A key is stored in the Windows Credential Manager" : "Not set. The key is stored in the Windows Credential Manager and never shown or sent to the model.", `<input class="in" type="password" id="aikey" placeholder="${st.anthropicKey ? "•••••••• (stored)" : "sk-ant-…"}" style="width:230px"><button class="btn sm" id="aikeysave">Save</button>`)}
-      ${row("Price per million tokens", info3.priced.length ? `Set for: ${esc(info3.priced.join(", "))}` : "No price is set. Paid calls are blocked until you enter your plan's prices.", `<select class="in" id="pmodel">${info3.models.map((m) => `<option ${m === st.model ? "selected" : ""}>${m}</option>`).join("")}</select><input class="in" type="number" step="0.01" id="pin" placeholder="input $" style="width:90px"><input class="in" type="number" step="0.01" id="pout" placeholder="output $" style="width:90px"><button class="btn sm" id="psave">Save</button>`)}
+      <div class="sg">Language models</div>
+      ${row("Providers, keys and prices", `Default model: ${esc(st.model)}`, `<button class="btn sm" id="goModels">Open AI models</button>`)}
       <div class="sg">Tools (${tools.length})</div>
       <div class="aitools">${tools.map((t) => `<div><b>${esc(t.name)}</b><span class="pill se-${t.sideEffect}">${t.sideEffect}</span><small>${esc(t.description)}</small></div>`).join("")}</div>
       <div class="sg">Recent activity</div>
@@ -634,8 +669,7 @@ export async function renderSettings(el) {
     $$("[data-mode]", box).forEach((b) => (b.onclick = async () => { await api.aiSetPolicy({ ...p, mode: b.dataset.mode }); renderAi(); }));
     $$("[data-cap]", box).forEach((i) => (i.onchange = async () => { const caps = { ...p.caps, [i.dataset.cap]: Math.max(0, +i.value || 0) }; await api.aiSetPolicy({ ...p, caps }); renderAi(); }));
     $('[data-t="estop"]', box)?.addEventListener("click", async () => { await api.aiEstop(!st.stopped); renderAi(); });
-    $("#aikeysave", box).onclick = async () => { try { await api.aiSetKey("anthropic", $("#aikey", box).value); toast("Saved", "ok"); renderAi(); } catch (e) { toast(String(e), "err"); } };
-    $("#psave", box).onclick = async () => { const a = +$("#pin", box).value, b = +$("#pout", box).value; if (!(a > 0 && b > 0)) return toast("Enter both prices", "err"); await api.aiSetPrice($("#pmodel", box).value, a, b); toast("Saved", "ok"); renderAi(); };
+    $("#goModels", box).onclick = () => $(`[data-sec="models"]`, el)?.click();
   }
   draw();
 }

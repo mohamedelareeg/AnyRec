@@ -1,7 +1,7 @@
 //! Built-in tools (the first modules made AI-controllable) and the Tauri commands that expose the AI core to the UI.
 use crate::ai::{
     self, ledger, perm,
-    provider::{self, ClaudeLlm, LlmRequest, Msg},
+    provider::{self, LlmRequest, Msg},
     secrets,
     tools::{self, CallResult, Tool},
     Core,
@@ -9,7 +9,6 @@ use crate::ai::{
 use perm::SideEffect;
 use serde_json::{json, Value};
 
-const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 pub fn register(core: &Core) {
     crate::ai_capabilities::register_tools(core);
@@ -96,18 +95,19 @@ pub fn register(core: &Core) {
     core.tools.register(
         Tool::new(
             "llm.complete",
-            "Ask the configured language model (Anthropic) to complete a prompt. Costs money; priced from configuration.",
+            "Ask a connected language model to complete a prompt. Costs money unless it runs on this PC.",
             SideEffect::Spend,
             json!({"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}, "system": {"type": "string"}, "max_tokens": {"type": "integer", "minimum": 1, "maximum": 8192}, "model": {"type": "string"}}}),
             |core, a| {
-                let llm = ClaudeLlm::new(DEFAULT_MODEL);
-                let req = LlmRequest { system: a["system"].as_str().map(String::from), messages: vec![Msg { role: "user".into(), content: a["prompt"].as_str().unwrap_or_default().into() }], max_tokens: a["max_tokens"].as_u64().unwrap_or(1024) as u32, model: a["model"].as_str().map(String::from), temperature: None };
+                let model = a["model"].as_str().map(String::from).unwrap_or_else(|| ai::llm::default_ref(&core.db));
+                let llm = ai::llm::Simple::new(&core.db, &model)?;
+                let req = LlmRequest { system: a["system"].as_str().map(String::from), messages: vec![Msg { role: "user".into(), content: a["prompt"].as_str().unwrap_or_default().into() }], max_tokens: a["max_tokens"].as_u64().unwrap_or(1024) as u32, model: None, temperature: None };
                 provider::complete_and_bill(&core.db, &llm, None, &req).map(|(r, usd)| json!({"text": r.text, "model": r.model, "inputTokens": r.input_tokens, "outputTokens": r.output_tokens, "usd": usd, "priced": usd > 0.0})).map_err(|e| e.msg)
             },
         )
         .estimate(|core, a| {
-            let model = a["model"].as_str().unwrap_or(DEFAULT_MODEL);
-            provider::price_for(&core.db, model).map(|p| ((a["prompt"].as_str().map(|s| s.len()).unwrap_or(0) as f64 / 4.0) * p.input_per_mtok + a["max_tokens"].as_f64().unwrap_or(1024.0) * p.output_per_mtok) / 1e6).unwrap_or(0.0)
+            let model = a["model"].as_str().map(String::from).unwrap_or_else(|| ai::llm::default_ref(&core.db));
+            provider::price_for(&core.db, &model).map(|p| ((a["prompt"].as_str().map(|s| s.len()).unwrap_or(0) as f64 / 4.0) * p.input_per_mtok + a["max_tokens"].as_f64().unwrap_or(1024.0) * p.output_per_mtok) / 1e6).unwrap_or(0.0)
         }),
     );
 }
@@ -125,7 +125,7 @@ fn result_json(r: CallResult) -> Value {
 pub fn ai_status() -> Value {
     let c = ai::core();
     let s = ledger::spent(&c.db, None);
-    json!({ "policy": c.policy(), "stopped": perm::is_stopped(), "tools": c.tools.describe().len(), "anthropicKey": secrets::exists("anthropic"), "spent": { "day": s.day, "month": s.month }, "model": DEFAULT_MODEL, "priced": provider::price_for(&c.db, DEFAULT_MODEL).is_some() })
+    json!({ "policy": c.policy(), "stopped": perm::is_stopped(), "tools": c.tools.describe().len(), "anthropicKey": secrets::exists("anthropic"), "spent": { "day": s.day, "month": s.month }, "model": ai::llm::default_ref(&c.db), "priced": provider::price_for(&c.db, &ai::llm::default_ref(&c.db)).is_some() })
 }
 #[tauri::command]
 pub fn ai_tools() -> Value { json!(ai::core().tools.describe()) }
@@ -158,7 +158,10 @@ pub fn ai_set_key(name: String, value: String) -> Result<(), String> {
 }
 #[tauri::command]
 pub fn ai_set_price(model: String, input_per_mtok: f64, output_per_mtok: f64) -> Result<(), String> {
-    ai::core().db.kv_set(&format!("price:anthropic:{model}"), &json!({"in": input_per_mtok, "out": output_per_mtok}).to_string())
+    if !(input_per_mtok >= 0.0 && output_per_mtok >= 0.0 && input_per_mtok < 10_000.0 && output_per_mtok < 10_000.0) { return Err("enter prices in dollars per million tokens".into()); }
+    let db = &ai::core().db;
+    let (p, m) = ai::llm::split(db, &model);
+    db.kv_set(&format!("price:{p}:{m}"), &json!({"in": input_per_mtok, "out": output_per_mtok}).to_string())
 }
 
 // ---- Films (Milestone 2/3 thin slice) ----
@@ -301,8 +304,22 @@ pub fn start_scheduler() {
 }
 
 // ---- The agent chat ----
+/// Every model the user can pick, with whether it can be used now.
 #[tauri::command]
-pub fn agent_info() -> Value { json!({"connected": secrets::exists("anthropic") || std::env::var("ANTHROPIC_API_KEY").is_ok(), "models": ai::agent::MODELS, "priced": ai::agent::MODELS.iter().filter(|m| provider::price_for(&ai::core().db, m).is_some()).collect::<Vec<_>>()}) }
+pub fn agent_info() -> Value {
+    let db = &ai::core().db;
+    let mut models = vec![];
+    for p in ai::llm::providers(db) {
+        let usable = p.local() || p.has_key();
+        for m in ai::llm::models(db, &p.id) {
+            // other providers appear once connected; Anthropic always shows so there is something to set up
+            if !usable && p.id != "anthropic" { continue; }
+            let r = ai::llm::join(&p.id, &m);
+            models.push(json!({"ref": r, "model": m, "provider": p.id, "providerName": p.name, "ready": usable, "priced": p.local() || provider::price_for(db, &r).is_some_and(|x| x.input_per_mtok > 0.0 && x.output_per_mtok > 0.0), "local": p.local(), "tools": p.tools}));
+        }
+    }
+    json!({"models": models, "default": ai::llm::default_ref(db), "connected": models.iter().any(|m| m["ready"] == true)})
+}
 #[tauri::command]
 pub fn agent_sessions() -> Value { json!(ai::agent::sessions(ai::core())) }
 #[tauri::command]
@@ -315,28 +332,59 @@ pub fn agent_stop(id: String) { ai::agent::stop(&id) }
 #[tauri::command]
 pub fn agent_send(app: tauri::AppHandle, id: Option<String>, text: String, files: Vec<String>, model: String, effort: String, agent: Option<String>) -> Result<String, String> {
     use tauri::Emitter;
-    if !ai::agent::MODELS.contains(&model.as_str()) { return Err("unknown model".into()); }
+    let db = &ai::core().db;
+    let (provider_id, name) = ai::llm::split(db, &model);
+    if !ai::llm::models(db, &provider_id).contains(&name) { return Err("unknown model".into()); }
     ai::registry::require(&ai::core().db, "agent.producer")?;
     if !["low", "medium", "high"].contains(&effort.as_str()) { return Err("unknown effort".into()); }
     if text.trim().is_empty() && files.is_empty() { return Err("write a message first".into()); }
     for f in &files { if !std::path::Path::new(f).is_file() { return Err(format!("file not found: {f}")); } }
-    let llm = ClaudeLlm::new(&model);
-    ai::provider::Llm::health(&llm).map_err(|e| e.msg)?;
     let mut session = id.and_then(|i| ai::agent::load(ai::core(), &i)).filter(|s| s.is_object()).unwrap_or_else(ai::agent::new_session);
     // the agent is chosen when a chat starts and stays for its whole history
     if session["messages"].as_array().map_or(true, |m| m.is_empty()) {
         if let Some(name) = agent.filter(|a| !a.is_empty()) { let p = ai::agents::usable(&ai::core().db, &name)?; session["agent"] = json!(p.name); session["profile"] = ai::agents::snapshot(&p); }
     } else if let Some(name) = session["agent"].as_str() { ai::agents::usable(&ai::core().db, name)?; }
-    let model = session["profile"]["model"].as_str().map(String::from).unwrap_or(model);
+    // a chat stays with one provider: its history is in that provider's terms
+    // chats saved before providers existed used Anthropic
+    let started = session["messages"].as_array().is_some_and(|m| !m.is_empty());
+    if session["provider"].as_str().or(started.then_some("anthropic")).is_some_and(|p| p != provider_id) { return Err("this chat belongs to another provider; start a new chat to switch".into()); }
+    session["provider"] = json!(provider_id);
+    let llm = ai::llm::client(db, &model)?;
+    let model = session["profile"]["model"].as_str().filter(|_| provider_id == "anthropic").map(String::from).unwrap_or(name);
     let chat = session["id"].as_str().unwrap_or_default().to_string();
     let cancel = ai::agent::begin(&chat).ok_or("this chat is still working")?;
     let out = chat.clone();
     std::thread::spawn(move || {
         let emit = |mut e: Value| { e["chat"] = json!(chat); let _ = app.emit("agent-event", e); };
-        let run = ai::agent::Run { core: ai::core(), llm: &llm, model, effort, cancel, emit: &emit, approval_timeout: std::time::Duration::from_secs(900) };
+        let run = ai::agent::Run { core: ai::core(), llm: llm.as_ref(), model, effort, cancel, emit: &emit, approval_timeout: std::time::Duration::from_secs(900) };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.send(&mut session, &text, &files))).unwrap_or_else(|_| Err("the agent stopped unexpectedly".into()));
         ai::agent::end(&chat);
         emit(json!({"type": "done", "error": result.err()}));
     });
     Ok(out)
+}
+
+// ---- Model providers ----
+#[tauri::command]
+pub fn llm_providers() -> Value {
+    let db = &ai::core().db;
+    json!({"default": ai::llm::default_ref(db), "providers": ai::llm::providers(db).iter().map(|p| json!({"id": p.id, "name": p.name, "baseUrl": p.base_url, "builtin": p.builtin, "local": p.local(), "tools": p.tools, "hasKey": p.has_key(),
+        "models": ai::llm::models(db, &p.id).iter().map(|m| { let price = provider::price_for(db, &ai::llm::join(&p.id, m)); json!({"name": m, "in": price.map(|x| x.input_per_mtok), "out": price.map(|x| x.output_per_mtok)}) }).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+}
+#[tauri::command]
+pub fn llm_save_provider(id: String, name: String, base_url: String, tools: bool) -> Result<(), String> { ai::llm::save_provider(&ai::core().db, &id, &name, &base_url, tools) }
+#[tauri::command]
+pub fn llm_remove_provider(id: String) -> Result<(), String> { ai::llm::remove_provider(&ai::core().db, &id) }
+#[tauri::command]
+pub fn llm_set_key(id: String, value: String) -> Result<(), String> { ai::llm::set_key(&ai::core().db, &id, &value) }
+#[tauri::command]
+pub async fn llm_fetch_models(id: String) -> Result<Vec<String>, String> { tauri::async_runtime::spawn_blocking(move || ai::llm::fetch_models(&ai::core().db, &id)).await.map_err(|e| e.to_string())? }
+#[tauri::command]
+pub fn llm_set_models(id: String, models: Vec<String>) -> Result<(), String> { ai::llm::set_models(&ai::core().db, &id, &models) }
+#[tauri::command]
+pub fn llm_set_default(model: String) -> Result<(), String> {
+    let db = &ai::core().db;
+    let (p, m) = ai::llm::split(db, &model);
+    if !ai::llm::models(db, &p).contains(&m) { return Err("unknown model".into()); }
+    db.kv_set("llm:default", &model)
 }

@@ -127,7 +127,7 @@ export async function renderAgent(el) {
     const b = $("#agSend", el);
     b.classList.toggle("stop", busy); b.title = busy ? "Stop (Esc)" : "Send (Enter)";
     b.innerHTML = busy ? '<i class="ag-sq"></i>' : icon("right", 17);
-    b.disabled = !busy && (!info?.connected || !info.priced.includes($("#agModel", el).value) || (!input.value.trim() && !files.length));
+    b.disabled = !busy && (!picked()?.ready || !picked().priced || (!input.value.trim() && !files.length));
     $("#agCost", el).textContent = session?.tokens ? `${Math.round(session.tokens / 1000)}k tokens${session.usd ? ` · $${session.usd.toFixed(3)}` : ""}` : "";
   }
   function drawFiles() {
@@ -137,15 +137,15 @@ export async function renderAgent(el) {
   }
   function drawBanner() {
     const b = $("#agBanner", el);
-    if (!info.connected) b.innerHTML = `<div class="ag-banner"><span>The agent needs your Anthropic API key before it can chat.</span><button class="btn pri sm" data-sec="aicore">Add the key</button><button class="btn sm" data-sec="films">Make a film without AI</button></div>`;
-    else if (!info.priced.includes($("#agModel", el).value)) b.innerHTML = `<div class="ag-banner"><span>Enter the price of this model to use it. Without a price, spend caps cannot protect you.</span><button class="btn sm" data-sec="aicore">Set prices</button></div>`;
+    if (!picked()?.ready) b.innerHTML = `<div class="ag-banner"><span>Connect a model before the agent can chat.</span><button class="btn pri sm" data-sec="models">Connect a model</button><button class="btn sm" data-sec="films">Make a film without AI</button></div>`;
+    else if (!picked().priced) b.innerHTML = `<div class="ag-banner"><span>Enter the price of this model to use it. Without a price, spend caps cannot protect you.</span><button class="btn sm" data-sec="models">Set prices</button></div>`;
     else if (status?.policy.mode === "assistant") b.innerHTML = `<div class="ag-banner"><span>Read-only mode: the agent can look and advise, but not create or change anything.</span></div>`;
     else b.innerHTML = "";
     $$("[data-sec]", b).forEach((x) => (x.onclick = () => { sessionStorage.setItem("setsec", x.dataset.sec); location.hash = "#/settings"; }));
   }
   async function submit() {
     if (busy) return api.agentStop(chat);
-    const text = input.value.trim(); if (!info.connected || !info.priced.includes($("#agModel", el).value) || (!text && !files.length)) return;
+    const text = input.value.trim(); if (!picked()?.ready || !picked().priced || (!text && !files.length)) return;
     const sent = files.slice();
     busy = true; live = null; session ??= { timeline: [] }; syncSend();
     if (!session.timeline.length) drawThread();
@@ -193,6 +193,7 @@ export async function renderAgent(el) {
   }
   function onKey(e) { if (e.key === "Escape" && busy && !document.querySelector(".overlay")) api.agentStop(chat); }
 
+  function picked() { return info?.models.find((m) => m.ref === $("#agModel", el).value); }
   $("#agNew", el).onclick = () => { open(null); input.focus(); };
   $("#agSend", el).onclick = submit;
   input.oninput = grow;
@@ -202,8 +203,9 @@ export async function renderAgent(el) {
 
   [info, status] = await Promise.all([api.agentInfo(), api.aiStatus()]);
   if (!alive) return;
-  $("#agModel", el).innerHTML = info.models.map((m) => `<option value="${m}">${MODEL_NAMES[m] || m}</option>`).join("");
-  $("#agModel", el).value = info.models.includes(settings.agentModel) ? settings.agentModel : info.models[0];
+  const groups = [...new Set(info.models.map((m) => m.providerName))];
+  $("#agModel", el).innerHTML = groups.map((g) => `<optgroup label="${esc(g)}">${info.models.filter((m) => m.providerName === g).map((m) => `<option value="${esc(m.ref)}">${esc(MODEL_NAMES[m.ref] || m.model)}${m.local ? " · local" : ""}</option>`).join("")}</optgroup>`).join("");
+  $("#agModel", el).value = [settings.agentModel, info.default, info.models[0]?.ref].find((r) => info.models.some((m) => m.ref === r)) ?? "";
   $("#agEffort", el).value = settings.agentEffort || "medium";
   const profiles = (await api.agentProfiles()).agents.filter((a) => a.enabled); if (!alive) return;
   $("#agWho", el).innerHTML = `<option value="">Producer</option>` + profiles.map((a) => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join("");
