@@ -59,6 +59,8 @@ const MIGRATIONS: &[&str] = &[
     super::mcp_host::MIGRATION,
     // v7: agent profiles
     super::agents::MIGRATION,
+    // v8: automations
+    super::automation::MIGRATION,
 ];
 
 impl Db {

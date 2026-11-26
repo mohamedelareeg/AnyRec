@@ -117,9 +117,9 @@ Every line has a status. `VERIFIED` means a test or an app check exists; the not
 | scheduling | IMPLEMENTED-UNVERIFIED | priority and dependencies only |
 | human tasks and inbox | IMPLEMENTED+VERIFIED | no due dates or reminders |
 | task views | IMPLEMENTED-UNVERIFIED | tree and inbox only |
-| natural-language task control | PLANNED |  |
-| templates, recurring tasks, SLAs, escalation | PLANNED |  |
-| automation engine | PLANNED |  |
+| natural-language task control | PLANNED | the agent can draft automations, not control tasks |
+| templates, recurring tasks, SLAs, escalation | IMPLEMENTED-UNVERIFIED | recurring runs through automations and 3 templates; no task templates, SLAs or escalation |
+| automation engine | IMPLEMENTED+VERIFIED | schedules, manual and 4 internal events, conditions, dry run, run limits, auto-pause; no webhook, platform or analytics triggers, no agent actions, no visual builder |
 | goals, goal loop and experiments | PLANNED |  |
 | Ops agent, runbooks and incidents | PLANNED | one targeted film repair |
 | gap detection and self-authoring | PLANNED |  |

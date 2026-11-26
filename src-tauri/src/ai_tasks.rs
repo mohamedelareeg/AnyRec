@@ -71,6 +71,7 @@ pub fn tick(core: &Core) {
     let _ = tasks::reap(&core.db, now());
     decisions(core);
     sync_films(core);
+    crate::ai_automation::tick(core);
     for _ in 0..50 {
         let Some(t) = tasks::claim(&core.db, WORKER, &[WORKER], LEASE, now()) else { break };
         let done = std::sync::atomic::AtomicBool::new(false);

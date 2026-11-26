@@ -6,7 +6,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["caps", "Capabilities", "layers"], ["rules", "Rules & hooks", "check"], ["skills", "Skills", "sparkles"], ["mcp", "MCP servers", "layers"], ["agents", "Agents", "sparkles"], ["autos", "Automations", "check"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -152,6 +152,7 @@ export async function renderSettings(el) {
       <div class="row gap wrap"><button class="btn sm" id="skimp">Import a skill (choose its SKILL.md)</button><span class="mut" id="skinfo"></span></div><div id="skills"><div class="mut">Loading…</div></div>`,
     mcp: () => `<h2>MCP servers</h2><p class="sd">Connect tools from other programs and services. Every tool starts off. Allow only what you need, and say what each can do: "destructive" always asks first. A tool that changes is switched off until you review it. A local server is a normal program with your rights.</p><div id="mcpbox"><div class="mut">Loading…</div></div>`,
     agents: () => `<h2>Agents</h2><p class="sd">An agent is a role with instructions, a model, the tools it may use and hard limits. Pick one when you start a chat, or let the producer call them as helpers. Suggested agents stay off until you switch them on.</p><div id="agentsbox"><div class="mut">Loading…</div></div>`,
+    autos: () => `<h2>Automations</h2><p class="sd">Run steps on a schedule or when something happens. Each run becomes a task, and your permission mode still applies. Every automation starts off: check its dry run, then switch it on. It only runs while AnyRec is open, and missed times are skipped.</p><div id="autobox"><div class="mut">Loading…</div></div>`,
     caps: () => `<h2>Capabilities</h2><p class="sd">Everything AnyRec and its agent can do. Switch tools, agents and automations off, and see what an unavailable one needs. Imported manifests arrive quarantined and add no code.</p>
       <div class="row gap wrap"><input class="in" id="capq" placeholder="Describe what you want to do" style="width:300px" value="${esc(capQuery)}"><button class="btn sm" id="capimp">Import manifest</button><span class="mut" id="capinfo"></span></div><div id="caps"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
@@ -196,6 +197,7 @@ export async function renderSettings(el) {
     if (sec === "skills" && !q) renderSkills();
     if (sec === "mcp" && !q) renderMcp();
     if (sec === "agents" && !q) renderAgents();
+    if (sec === "autos" && !q) renderAutos();
     if (sec === "ai" && !q) renderPlugins();
     if (sec === "films" && !q) renderFilms();
     if (sec === "social" && !q) renderSocial();
@@ -376,6 +378,43 @@ export async function renderSettings(el) {
       r.querySelector('[data-g="read"]').onclick = () => { const p = r.querySelector(".skbody"); p.hidden = !p.hidden; };
       r.querySelector('[data-g="remove"]')?.addEventListener("click", async () => { if (await confirmDialog("Remove agent?", name, "Remove")) run(() => api.agentProfileRemove(name)); });
       r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.agentProfileEnable(name, on)); };
+    });
+  }
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const describe = (t) => t.kind === "daily" ? `Every day at ${t.at}` : t.kind === "weekly" ? `Every ${t.days.map((d) => DAYS[d]).join(", ")} at ${t.at}` : t.kind === "every" ? `Every ${t.minutes} minutes` : t.kind === "event" ? `When: ${t.event}` : "Manual";
+  async function renderAutos() {
+    const d = await api.autoList(); const box = $("#autobox", el); if (!box) return;
+    const opt = (list) => list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    box.innerHTML = `
+      <div class="sg">Ready-made</div><div class="row gap wrap">${d.templates.map((t, i) => `<button class="btn sm" data-tpl="${i}">${esc(t.name)}</button>`).join("")}</div>
+      <div class="sg">New automation</div>
+      <div class="row gap wrap"><input class="in" id="uname" placeholder="Name" style="width:260px">
+        <select class="in" id="ukind"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="every">Every few minutes</option><option value="event">When something happens</option><option value="manual">Manual</option></select>
+        <input class="in" type="time" id="uat" value="18:00"><select class="in" id="uday" hidden>${DAYS.map((n, i) => `<option value="${i}">${n}</option>`).join("")}</select>
+        <input class="in" type="number" id="umin" min="5" value="60" style="width:90px" hidden><select class="in" id="uev" hidden>${opt(d.events)}</select></div>
+      <div class="row gap wrap" style="margin-top:8px"><select class="in" id="ustep"><option value="todo">A to-do for me</option><option value="tool">Run a tool</option></select><input class="in" id="utitle" placeholder="Step title" style="width:260px">
+        <select class="in" id="utool" hidden>${opt(d.tools)}</select><input class="in" id="uargs" dir="ltr" placeholder='tool input as JSON, e.g. {"path": "{{event.path}}"}' style="width:340px" hidden></div>
+      <div class="rowa"><button class="btn pri" id="uadd">Add (switched off)</button></div>
+      <div class="sg">Your automations</div>
+      ${d.automations.length ? d.automations.map((a) => `<div class="capr ${a.enabled ? "ready" : "disabled"}" data-auto="${esc(a.id)}"><div class="grow"><b dir="auto">${esc(a.spec.name)}</b> <span class="capst">${a.enabled ? "on" : "off"}</span><div dir="auto">${esc(describe(a.spec.trigger))} · ${a.spec.steps.map((s) => esc(s.title)).join(" → ")}</div>
+        <small class="mut">${a.next_run ? "Next: " + new Date(a.next_run * 1000).toLocaleString() + " · " : ""}${a.runs.length} run(s)${a.runs[0] ? " · last " + esc(a.runs[0].outcome || "in progress") : ""} · added by ${esc(a.author)}</small>${a.note ? `<small>${esc(a.note)}</small>` : ""}<div class="udry" hidden></div></div>
+        <button class="btn sm" data-u="dry">Dry run</button><button class="btn sm" data-u="run">Run now</button><button class="btn sm" data-u="del">Remove</button><button class="btn sm ${a.enabled ? "" : "pri"}" data-on="${a.enabled ? "" : "1"}">${a.enabled ? "Disable" : "Enable"}</button></div>`).join("") : '<div class="mut">No automations yet.</div>'}`;
+    const run = async (f) => { try { await f(); renderAutos(); } catch (e) { toast(String(e), "err"); } };
+    const show = () => { const k = $("#ukind", box).value, tool = $("#ustep", box).value === "tool"; $("#uat", box).hidden = !["daily", "weekly"].includes(k); $("#uday", box).hidden = k !== "weekly"; $("#umin", box).hidden = k !== "every"; $("#uev", box).hidden = k !== "event"; $("#utool", box).hidden = !tool; $("#uargs", box).hidden = !tool; };
+    $("#ukind", box).onchange = show; $("#ustep", box).onchange = show;
+    $$("[data-tpl]", box).forEach((b) => (b.onclick = () => run(() => api.autoAdd(d.templates[+b.dataset.tpl]))));
+    $("#uadd", box).onclick = () => run(() => {
+      const v = (id) => $(id, box).value.trim(), kind = v("#ukind"), step = v("#ustep");
+      let args = {}; if (step === "tool" && v("#uargs")) args = JSON.parse(v("#uargs"));
+      const trigger = { kind, at: ["daily", "weekly"].includes(kind) ? v("#uat") : "", days: kind === "weekly" ? [+v("#uday")] : [], minutes: kind === "every" ? +v("#umin") || 0 : 0, event: kind === "event" ? v("#uev") : "" };
+      return api.autoAdd({ name: v("#uname"), trigger, conditions: [], steps: [{ kind: step, title: v("#utitle"), tool: step === "tool" ? v("#utool") : "", args: step === "tool" ? args : null }], max_per_day: 10 });
+    });
+    $$("[data-auto]", box).forEach((r) => {
+      const id = r.dataset.auto;
+      r.querySelector('[data-u="dry"]').onclick = async () => { const out = r.querySelector(".udry"); if (!out.hidden) { out.hidden = true; return; } try { const x = await api.autoDryRun(id); out.innerHTML = `<small>${x.when ? esc(x.when) : "Next times: " + x.next.map((t) => new Date(t * 1000).toLocaleString()).join(" · ")} · at most ${x.maxPerDay} a day${x.spends ? " · includes paid steps" : ""}</small>${x.steps.map((s) => `<small dir="auto">• ${esc(s.title)}${s.tool ? " (" + esc(s.tool) + ")" : ""}: ${esc(s.outcome)}</small>`).join("")}`; out.hidden = false; } catch (e) { toast(String(e), "err"); } };
+      r.querySelector('[data-u="run"]').onclick = () => run(async () => { await api.autoRunNow(id); toast("Started. See Tasks.", "ok"); });
+      r.querySelector('[data-u="del"]').onclick = async () => { if (await confirmDialog("Remove automation?", "Tasks it already created are kept.", "Remove")) run(() => api.autoRemove(id)); };
+      r.querySelector("[data-on]").onclick = (e) => { const on = !!e.currentTarget.dataset.on; run(() => api.autoEnable(id, on)); };
     });
   }
   let capQuery = "", capTimer = null;

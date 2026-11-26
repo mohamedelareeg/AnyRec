@@ -3,6 +3,14 @@
 **Current phase:** Milestone 2 (thin slice) - **local parts complete and verified; cloud parts blocked on provider choices/keys**. Milestones 0 and 1 complete.
 **Last updated:** 26 Nov 2026.
 
+## Agent platform slice 7: automations (26 Nov 2026)
+- `ai/automation.rs`: daily / weekly / every-N-minutes / manual / event triggers (new recording file, task failed, work finished, post failed), typed conditions, `{{event.field}}` in steps; each firing is a task tree run by the task runner under normal permissions.
+- Safety: every automation starts off (agent drafts included), dry run, one run at a time, daily limit, duplicate-event protection, pause after 3 failed runs, automations cannot trigger on their own work, emergency stop and `automation.engine` switch.
+- Times are this PC's local time (daylight saving included); missed times are skipped. Runs only while the app is open.
+- Verified: unit tests, `scripts/t_autos.js` 11/11 in a packaged debug build including a real new-file trigger. A timed schedule was only unit-tested, not waited for live.
+- Not done: webhooks, platform and analytics triggers, agent and nested actions, visual builder, other time zones, per-automation money caps, retry policies beyond the task's own.
+- Disk note: the build folder filled the drive during this slice; builds now run with `CARGO_INCREMENTAL=0`.
+
 ## Agent platform slice 6: agent profiles and helpers (26 Nov 2026)
 - `ai/agents.rs`: profiles (instructions, model, effort, tool allow-list, step and spend limits), four built-ins, user and agent-drafted profiles (drafts start off).
 - The producer can call up to 3 helpers in parallel (`agent_delegate`): each sees only its task and its allowed tools, cannot delegate, returns a short result; approvals still reach the user; cost counts against the chat.

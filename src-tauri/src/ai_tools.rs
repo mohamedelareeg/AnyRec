@@ -17,6 +17,7 @@ pub fn register(core: &Core) {
     crate::ai_rules::register_tools(core);
     crate::ai_capabilities::register_skill_tools(core);
     crate::ai_capabilities::register_agent_tools(core);
+    crate::ai_automation::register_tools(core);
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
     core.tools.register(Tool::new(

@@ -6,6 +6,7 @@ pub mod agents;
 pub mod analyze;
 pub mod assemble;
 pub mod assets;
+pub mod automation;
 pub mod capabilities;
 pub mod film;
 pub mod hooks;

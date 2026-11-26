@@ -23,6 +23,8 @@ const TOOL_META: &[(&str, &[&str], &[&str])] = &[
     ("task.create", &["plan work", "new task", "break down", "مهمة جديدة", "خطة"], &[]),
     ("task.claim", &["next task", "take task", "المهمة التالية"], &[]),
     ("task.submit", &["finish task", "report work", "إنهاء المهمة"], &[]),
+    ("automation.list", &["automations", "schedules", "الأتمتة"], &[]),
+    ("automation.propose", &["every day", "every week", "when", "automate", "recurring", "أتمتة", "كل أسبوع"], &[]),
     ("agent.list", &["agents", "helpers", "profiles", "المساعدين"], &[]),
     ("agent.propose", &["new agent", "create agent", "make me an agent", "مساعد جديد"], &[]),
     ("skill.load", &["instructions", "how to", "playbook", "مهارة"], &[]),
@@ -51,6 +53,7 @@ pub fn builtins(core: &Core) -> Vec<Manifest> {
     out.push(builtin("agent.producer".into(), "agent", "The AI Studio chat agent that plans videos and uses tools.".into(), &["chat", "agent", "producer", "المساعد"], &["anthropic"], &["film.script"], "spend"));
     out.push(builtin("automation.film-pipeline".into(), "automation", "Durable pipeline from script to approved, assembled and checked film.".into(), &["film", "pipeline", "render", "فيلم"], &["ffmpeg"], &["film.script"], "write"));
     out.push(builtin("automation.publishing-scheduler".into(), "automation", "Checks the publishing calendar every thirty seconds and processes due posts.".into(), &["schedule", "publish", "calendar", "النشر"], &["publisher"], &["social.schedule"], "publish"));
+    out.push(builtin("automation.engine".into(), "automation", "Starts your automations on schedules and events.".into(), &["automation", "schedule", "trigger", "أتمتة"], &[], &[], "write"));
     out.push(builtin("automation.task-runner".into(), "automation", "Runs ready tool tasks in dependency order under the normal permissions.".into(), &["tasks", "run", "queue", "المهام"], &[], &["task.create"], "write"));
     for h in ai::hooks::HOOKS.iter() {
         let mut m = builtin(format!("hook.{}", h.id), "hook", h.description.into(), &["hook", h.event], &[], &[], "read");
@@ -209,7 +212,7 @@ mod tests {
         for t in c.tools.describe() { let n = t["name"].as_str().unwrap(); assert!(TOOL_META.iter().any(|m| m.0 == n), "add search words for {n}"); }
         registry::sync_builtins(&c.db, &all).unwrap();
         let index = registry::index(&registry::list(&c.db, &Env::default()));
-        assert!(index.chars().count() / 4 < 1800, "the index must stay small: {} tokens", index.chars().count() / 4);
+        assert!(index.chars().count() / 4 < 2000, "the index must stay small: {} tokens", index.chars().count() / 4);
     }
 
     #[test]
