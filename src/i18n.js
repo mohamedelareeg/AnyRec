@@ -2,10 +2,11 @@
 // Works on dynamic content too: a MutationObserver translates anything the app renders later.
 import { AR } from "./i18n/ar.js";
 import { AR_DOCK } from "./i18n/ar-dock.js";
+import { AR_AI } from "./i18n/ar-ai.js";
 
 export const LANGS = [["en", "English", "ltr"], ["ar", "العربية", "rtl"]];
 let lang = "en";
-const DICT = { ...AR, ...AR_DOCK };
+const DICT = { ...AR, ...AR_DOCK, ...AR_AI };
 const arDigits = false; // keep Western digits (common in Arabic software UIs)
 
 const PATTERNS = [

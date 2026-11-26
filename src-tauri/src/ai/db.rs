@@ -47,6 +47,8 @@ const MIGRATIONS: &[&str] = &[
       model TEXT, kind TEXT NOT NULL, units TEXT, usd REAL NOT NULL);
     CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
     "#,
+    // v2: social posting
+    super::social::MIGRATION,
 ];
 
 impl Db {

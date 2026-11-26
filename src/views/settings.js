@@ -5,7 +5,7 @@ import { ensureProfiles, activeProfile, newProfile, switchProfile, saveIntoProfi
 
 const SECTIONS = [
   ["check", "Setup check", "check"], ["profiles", "Profiles & brand", "layers"], ["rec", "Recording", "record"], ["audio", "Audio", "music"], ["cam", "Camera", "camera"],
-  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["films", "AI films (preview)", "film"], ["about", "About & developer", "info"],
+  ["keys", "Shortcuts", "keyboard"], ["look", "Appearance", "sparkles"], ["ai", "Captions & plugins", "type"], ["store", "Storage & backup", "folder"], ["aicore", "AI control (preview)", "sparkles"], ["films", "AI films (preview)", "film"], ["social", "Publishing (preview)", "upload"], ["about", "About & developer", "info"],
 ];
 const QUALITIES = [["small", "Small file"], ["balanced", "Balanced"], ["high", "High"], ["max", "Maximum"]];
 const SHORTCUTS = [
@@ -145,6 +145,7 @@ export async function renderSettings(el) {
       ${row("Offline speech recognition", "whisper.cpp with the English base model", `<span class="pill ${stt ? "ok" : ""}">${stt ? "Installed" : "Not installed"}</span>`)}
       ${row("Plugins folder", "JavaScript files loaded at start. Add your own commands to the palette (Ctrl+K)", `<button class="btn sm" id="plugins">${icon("folder", 14)} Open folder</button>`)}`,
     films: () => `<h2>AI films (preview)</h2><p class="sd">Idea → script and shot list → your approval → images, narration, music → one MP4 with subtitles and a quality report. A capability that is not connected stops the film with a clear message; nothing is faked.</p><div id="films"><div class="mut">Loading…</div></div>`,
+    social: () => `<h2>Publishing (preview)</h2><p class="sd">A content calendar with a scheduler, per-platform daily limits, approval before anything is posted, and an AI-generated flag on every post. No platform account is connected yet: due posts stop with a clear "not connected" message. Metrics appear only when a platform reports them.</p><div id="social"><div class="mut">Loading…</div></div>`,
     aicore: () => `<h2>AI control (preview)</h2><p class="sd">The foundation for AI-driven production: every capability is a tool that passes through permissions, an audit log and spend caps. No generative features are connected yet; this panel shows the control layer.</p><div id="aicore"><div class="mut">Loading…</div></div>`,
     about: () => `<h2>About AnyRec</h2><p class="sd">Who made it, the licence, and where it lives on this PC.</p>
       <div class="copyr"><b>© 2026 Mohamed El Sayed. All rights reserved.</b><span>Developer: Mohamed El Sayed · <button class="btn sm ghost" data-url="https://github.com/mohamedelareeg">github.com/mohamedelareeg</button></span><span>AnyRec and its design, source code, icons and documentation are the property of Mohamed El Sayed. You may use this application for your own recordings; copying, redistribution or resale of the application or its parts requires written permission.</span></div>
@@ -183,6 +184,7 @@ export async function renderSettings(el) {
     wire();
     if (sec === "aicore" && !q) renderAi();
     if (sec === "films" && !q) renderFilms();
+    if (sec === "social" && !q) renderSocial();
   };
   const wire = () => {
     $("#sq", el).oninput = (e) => { query = e.target.value; const pos = e.target.selectionStart; draw(); const i = $("#sq", el); i.focus(); i.setSelectionRange(pos, pos); };
@@ -221,6 +223,38 @@ export async function renderSettings(el) {
     on("#expSet", async () => { try { const f = await api.writeText("AnyRec settings.json", JSON.stringify(settings, null, 2)); toast(`Saved ${f}`, "ok"); api.reveal(f).catch(() => {}); } catch (e) { toast(String(e), "err"); } });
     on("#reset", async () => { if (!(await confirmDialog("Reset all settings?", "Presets, overlays, brand kit and recorder defaults go back to factory values. Your recordings are not touched.", "Reset"))) return; const keep = new Set(["favs"]); for (const k of Object.keys(settings)) if (!keep.has(k)) delete settings[k]; saveSettings(); toast("Settings reset — reopen the recorder to see the defaults", "ok"); });
   };
+  async function renderSocial() {
+    const box = $("#social", el); if (!box) return;
+    const d = await api.socialList();
+    const when = (t) => new Date(t * 1000).toLocaleString();
+    const local = new Date(Date.now() + 3600e3); local.setMinutes(0, 0, 0);
+    const iso = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    box.innerHTML = `
+      <div class="sg">Platforms</div>
+      <div class="fcaps">${d.limits.map((l) => `<div class="fcap no"><b>${l.platform}</b><span>not connected</span><small>limit <input class="in" type="number" min="0" data-lim="${l.platform}" value="${l.perDay}" style="width:56px"> posts / day</small></div>`).join("")}</div>
+      <div class="sg">Schedule a post</div>
+      ${row("Platform", "", `<select class="in" id="spf"><option>youtube</option><option>tiktok</option><option>instagram</option></select>`)}
+      ${row("Account", "the handle, for example @mychannel", `<input class="in" id="spa" style="width:200px">`)}
+      ${row("Video file", "full path of the .mp4", `<input class="in" id="spp" style="width:320px" placeholder="C:\\Users\\you\\Videos\\AnyRec\\Films\\…">`)}
+      ${row("Title", "", `<input class="in" id="spt" style="width:320px">`)}
+      ${row("Caption", "", `<input class="in" id="spc" style="width:320px">`)}
+      ${row("When", "your local time", `<input class="in" type="datetime-local" id="spw" value="${iso}">`)}
+      ${row("Visibility", "private is the safe default", `<select class="in" id="spv"><option>private</option><option>unlisted</option><option>public</option></select>`)}
+      <div class="rowa"><button class="btn pri" id="spgo">Add to calendar</button></div>
+      <div class="sg">Calendar</div>
+      <div class="aiaudit">${d.posts.length ? d.posts.map((p) => `<div class="${p.state}"><span>${when(p.scheduled)}</span><b>${esc(p.platform)} ${esc(p.account)} · ${esc(p.title)}</b><em>${esc(p.state.replace("_", " "))}</em><small>${esc(p.privacy)}${p.error ? " · " + esc(p.error) : ""}
+        ${p.state === "awaiting_approval" ? ` <button class="btn sm" data-ap="${p.id}">Approve</button>` : ""}${["scheduled", "awaiting_approval"].includes(p.state) ? ` <button class="btn sm" data-cx="${p.id}">Cancel</button>` : ""}</small></div>`).join("") : '<div class="mut">Nothing scheduled.</div>'}</div>`;
+    $$("[data-lim]", box).forEach((i) => (i.onchange = async () => { await api.socialSetLimit(i.dataset.lim, Math.max(0, +i.value || 0)); toast("Saved", "ok"); }));
+    $$("[data-ap]", box).forEach((b) => (b.onclick = async () => { try { await api.socialApprove(b.dataset.ap, true); renderSocial(); } catch (e) { toast(String(e), "err"); } }));
+    $$("[data-cx]", box).forEach((b) => (b.onclick = async () => { try { await api.socialCancel(b.dataset.cx); renderSocial(); } catch (e) { toast(String(e), "err"); } }));
+    $("#spgo", box).onclick = async () => {
+      try {
+        const v = (id) => $(id, box).value.trim();
+        await api.socialSchedule({ platform: v("#spf"), account: v("#spa"), title: v("#spt"), caption: v("#spc"), assetPath: v("#spp"), privacy: v("#spv"), scheduled: Math.floor(new Date(v("#spw")).getTime() / 1000) });
+        toast("Added", "ok"); renderSocial();
+      } catch (e) { toast(String(e), "err"); }
+    };
+  }
   let filmRun = null, filmTimer = null;
   async function renderFilms() {
     const box = $("#films", el); if (!box) return;

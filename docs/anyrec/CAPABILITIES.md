@@ -72,3 +72,12 @@ One status per capability: `IMPLEMENTED+VERIFIED` · `IMPLEMENTED-UNVERIFIED` ·
 | C2PA signing | PLANNED | metadata flag only |
 | Story bible + continuity (prompt injection, minimal regeneration) | IMPLEMENTED+VERIFIED (cache-key level, with test image double) | `editing_a_characters_wardrobe_*` |
 | Films panel in Settings (create, review, approve, QA result) | IMPLEMENTED+VERIFIED up to the missing-provider refusal; full flow untested with real providers | `scripts/t_films.js` 7/7 |
+| Provider router + circuit breaker | IMPLEMENTED+VERIFIED | `ai::router::tests` (3) |
+| Hosted image + speech adapters (OpenAI-compatible shape) | IMPLEMENTED-UNVERIFIED (mock-server contract tests only; no real service called) | `ai::hosted::tests` (5) |
+| QA -> shot mapping + one targeted repair | IMPLEMENTED+VERIFIED (image double) | `qa_finds_a_black_shot_*` |
+| Footage analysis + justified cut list + render | IMPLEMENTED+VERIFIED on synthetic footage with known structure; detectors only (no content judgement) | `ai::analyze::tests` (3) |
+| Publishing calendar, scheduler, approval, limits, retries | IMPLEMENTED+VERIFIED with a publisher double | `ai::social::tests` (7), `scripts/t_social.js` |
+| YouTube / TikTok / Meta adapters | PLANNED (no adapter; due posts fail with CapabilityUnavailable) | - |
+| Platform metrics | IMPLEMENTED (store) / no data source yet; never estimated | `ten_promos_*` |
+| MCP server (stdio) | IMPLEMENTED+VERIFIED at protocol level and over the real binary; no third-party client tried | `ai::mcp::tests` (3) + manual stdio run |
+| Arabic UI for films/publishing panels | IMPLEMENTED (unreviewed by a native speaker) | `src/i18n/ar-ai.js` |

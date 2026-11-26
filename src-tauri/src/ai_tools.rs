@@ -14,6 +14,47 @@ const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 pub fn register(core: &Core) {
     core.tools.register(Tool::new("app.info", "Version, install location and data folder of AnyRec.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(crate::app_info_value())));
     core.tools.register(Tool::new("media.list", "List recordings and screenshots in the library.", SideEffect::Read, json!({"type": "object"}), |_, _| serde_json::to_value(crate::media::list()).map_err(|e| e.to_string())));
+    core.tools.register(Tool::new(
+        "footage.analyze",
+        "Analyse a recording: black picture, frozen picture, silence and scene changes, and propose a cut list where every cut cites its measurement. Does not modify the file.",
+        SideEffect::Read,
+        json!({"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}}),
+        |_, a| {
+            let p = std::path::PathBuf::from(a["path"].as_str().unwrap_or_default());
+            if !crate::studio::allowed(&p) { return Err("path not allowed".into()); }
+            let o = ai::analyze::Opts::default();
+            let an = ai::analyze::analyze(&p, &o)?;
+            let cuts = ai::analyze::plan_cuts(&an, &o);
+            Ok(json!({"analysis": an, "cuts": cuts}))
+        },
+    ));
+    core.tools.register(Tool::new(
+        "footage.cut",
+        "Write a new file with the dead material removed (black picture, frozen + silent spans). The original is never changed.",
+        SideEffect::Write,
+        json!({"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}}),
+        |_, a| {
+            let p = std::path::PathBuf::from(a["path"].as_str().unwrap_or_default());
+            if !crate::studio::allowed(&p) { return Err("path not allowed".into()); }
+            let o = ai::analyze::Opts::default();
+            let cuts = ai::analyze::plan_cuts(&ai::analyze::analyze(&p, &o)?, &o);
+            if cuts.removed.is_empty() { return Ok(json!({"changed": false, "message": "nothing to remove"})); }
+            let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+            let out = crate::media::unique_path_in(&crate::util::media_dir(), &format!("{stem} (cut)"), "mp4");
+            ai::analyze::apply(&p, &cuts, &out)?;
+            Ok(json!({"changed": true, "out": out, "removed": cuts.removed, "keptSeconds": cuts.kept_seconds}))
+        },
+    ));
+    core.tools.register(Tool::new("film.start", "Start an AI film from an idea: writes the script and shot list, then waits for the user's approval before any paid generation. Fails with CapabilityUnavailable when no image provider is connected.", SideEffect::Spend,
+        json!({"type": "object", "required": ["idea"], "properties": {"idea": {"type": "string"}, "language": {"type": "string"}, "shots": {"type": "integer", "minimum": 1, "maximum": 12}}}),
+        |_, a| film_start(a["idea"].as_str().unwrap_or_default().into(), a["language"].as_str().map(String::from), a["shots"].as_u64().map(|n| n as u32), None).map(|id| json!({"runId": id})),
+    ));
+    core.tools.register(Tool::new("film.status", "State, steps, plan, spend and result of a film run.", SideEffect::Read, json!({"type": "object", "required": ["runId"], "properties": {"runId": {"type": "string"}}}), |_, a| Ok(film_status(a["runId"].as_str().unwrap_or_default().into()))));
+    core.tools.register(Tool::new("social.list", "The publishing calendar with each post's state.", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(social_list())));
+    core.tools.register(Tool::new("social.schedule", "Add a post to the calendar (nothing is posted now; publishing is checked against permissions, the allow-list and daily limits when it is due).", SideEffect::Write,
+        json!({"type": "object", "required": ["platform", "account", "title", "assetPath", "scheduled"], "properties": {"platform": {"type": "string", "enum": ["youtube", "tiktok", "instagram"]}, "account": {"type": "string"}, "title": {"type": "string"}, "caption": {"type": "string"}, "assetPath": {"type": "string"}, "privacy": {"type": "string", "enum": ["private", "unlisted", "public"]}, "scheduled": {"type": "integer"}}}),
+        |_, a| social_schedule(a["platform"].as_str().unwrap_or_default().into(), a["account"].as_str().unwrap_or_default().into(), a["title"].as_str().unwrap_or_default().into(), a["caption"].as_str().unwrap_or_default().into(), a["assetPath"].as_str().unwrap_or_default().into(), a["privacy"].as_str().map(String::from), a["scheduled"].as_i64().unwrap_or(0)).map(|id| json!({"postId": id})),
+    ));
     core.tools.register(Tool::new("studio.projects", "List Studio projects (id, name, clip count).", SideEffect::Read, json!({"type": "object"}), |_, _| Ok(json!(crate::studio::list_projects()))));
     core.tools.register(Tool::new(
         "media.delete",
@@ -161,4 +202,36 @@ pub fn ai_set_hosted(kind: String, config: ai::hosted::HostedConfig) -> Result<(
 pub fn ai_get_hosted() -> Value {
     let db = &ai::core().db;
     json!({ "image": ai::hosted::config(db, "image"), "tts": ai::hosted::config(db, "tts"), "imageKey": secrets::exists("image"), "ttsKey": secrets::exists("tts") })
+}
+
+// ---- Publishing (calendar + scheduler; no platform adapter is connected yet) ----
+#[tauri::command]
+pub fn social_list() -> Value {
+    let db = &ai::core().db;
+    let limits: Vec<Value> = ["youtube", "tiktok", "instagram"].iter().map(|p| json!({"platform": p, "perDay": ai::social::daily_limit(db, p)})).collect();
+    json!({"posts": ai::social::list(db), "limits": limits, "connected": Vec::<String>::new()})
+}
+#[tauri::command]
+pub fn social_schedule(platform: String, account: String, title: String, caption: String, asset_path: String, privacy: Option<String>, scheduled: i64) -> Result<String, String> {
+    if !["youtube", "tiktok", "instagram"].contains(&platform.as_str()) { return Err("unknown platform".into()); }
+    ai::social::schedule(&ai::core().db, &ai::social::NewPost { platform, account, title, caption, asset_path, privacy, scheduled, campaign: None })
+}
+#[tauri::command]
+pub fn social_cancel(id: String) -> Result<(), String> { ai::social::cancel(&ai::core().db, &id) }
+#[tauri::command]
+pub fn social_approve(id: String, ok: bool) -> Result<(), String> { ai::social::approve(&ai::core().db, &id, ok) }
+#[tauri::command]
+pub fn social_set_limit(platform: String, per_day: i64) -> Result<(), String> { ai::social::set_daily_limit(&ai::core().db, &platform, per_day) }
+#[tauri::command]
+pub fn social_plan_slots(count: usize, start: i64, days: u32, hours: Vec<u32>) -> Vec<i64> { ai::social::plan_slots(count, start, days, &hours) }
+#[tauri::command]
+pub fn social_metrics(id: String) -> Value { ai::social::metrics(&ai::core().db, &id) }
+
+/// Background scheduler: every 30 s, process posts that are due. With no platform adapter connected they fail with CapabilityUnavailable (visible in the panel).
+pub fn start_scheduler() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        let c = ai::core();
+        let _ = ai::social::tick(&c.db, &c.policy(), ai::db::now(), &std::collections::HashMap::new());
+    });
 }
